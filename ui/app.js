@@ -421,6 +421,8 @@ $("#folderInput").onkeydown = (e) => e.key === "Enter" && $("#folderAdd").click(
 let tweaks = [];
 const twWant = new Map(); // id -> желаемое состояние, если отличается от текущего
 
+const ICON_BOLT = '<svg class="i" viewBox="0 0 24 24"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></svg>';
+const ICON_INFO = '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/></svg>';
 const ICON_LOCK = '<svg class="i tw-admin" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
 
 async function loadTweaks() {
@@ -442,6 +444,7 @@ function renderTweaks() {
           ${t.admin ? `<span title="Нужны права администратора">${ICON_LOCK}</span>` : ""}
         </div>
         <small>${esc(t.desc)}</small>
+        <small class="impact ${t.perf ? "perf" : ""}">${t.perf ? ICON_BOLT : ICON_INFO}${esc(t.impact)}</small>
       </div>
       <span class="switch"><input type="checkbox" data-tw="${t.id}" ${twState(t) ? "checked" : ""}><i></i></span>
     </label>`).join("")}</div>`).join("");
@@ -463,6 +466,8 @@ function updateTweakSummary() {
   $("#twUnit").textContent = "из " + tweaks.length;
   $("#twBar").style.width = (tweaks.length ? (on / tweaks.length) * 100 : 0) + "%";
   $("#twLabel").textContent = twWant.size ? "ЕСТЬ НЕПРИМЕНЁННЫЕ ИЗМЕНЕНИЯ" : on ? "ТВИКОВ ПРИМЕНЕНО" : "ТВИКИ WINDOWS";
+  const perf = tweaks.filter((t) => t.perf), perfOn = perf.filter(twState).length;
+  $("#twSub").textContent = `Влияют на скорость: ${perfOn} из ${perf.length} (отмечены ⚡). Остальные — про приватность и удобство. Место на диске освобождает вкладка «Очистка».`;
   const n = twWant.size;
   $("#twApply").classList.toggle("hidden", !n);
   $("#twPending").textContent = `${n} ${plural(n, "изменение", "изменения", "изменений")}`;
@@ -540,7 +545,7 @@ function mockInvoke(cmd, args) {
       ["copilot", "Copilot", "Реклама и ИИ", "safe", true, false, "Отключает встроенного ассистента и убирает его кнопку с панели задач."],
       ["widgets", "Виджеты и новости", "Реклама и ИИ", "safe", false, true, "Убирает панель новостей и погоды, которая висит в фоне."],
       ["ext", "Показывать расширения файлов", "Удобство и игры", "safe", true, false, "Видно, где «фото.jpg», а где «фото.jpg.exe»."],
-    ].map(([id, name, group, risk, recommended, admin, desc], i) => ({ id, name, group, risk, recommended, admin, desc, on: i === 5 })));
+    ].map(([id, name, group, risk, recommended, admin, desc], i) => ({ id, name, group, risk, recommended, admin, desc, on: i === 5, perf: i === 0 || i === 4, impact: i === 0 || i === 4 ? "Меньше процессов в фоне" : "Только приватность, на скорость не влияет" })));
     case "tweaks_apply": mockInvoke.tw.forEach((t) => { if (args.on.includes(t.id)) t.on = true; if (args.off.includes(t.id)) t.on = false; }); return Promise.resolve(structuredClone(mockInvoke.tw));
     default: return Promise.resolve([0, 0]);
   }

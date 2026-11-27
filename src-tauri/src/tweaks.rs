@@ -35,6 +35,10 @@ struct Tweak {
     /// "safe" — ничего не ломает; "caution" — может отключить нужную кому-то функцию.
     risk: &'static str,
     recommended: bool,
+    /// Что твик даёт на практике — честно, чтобы было понятно, есть ли смысл.
+    impact: &'static str,
+    /// Влияет ли на скорость/ресурсы (а не только на приватность или удобство).
+    perf: bool,
     vals: &'static [Val],
     /// Службы, которые останавливаем сразу при применении.
     stop: &'static [&'static str],
@@ -65,6 +69,7 @@ static TWEAKS: &[Tweak] = &[
     // ---------- Приватность ----------
     Tweak {
         id: "telemetry", name: "Телеметрия Windows", group: "Приватность", risk: "safe", recommended: true,
+        impact: "Две службы меньше в фоне и меньше записи на диск", perf: true,
         desc: "Минимальный уровень сбора данных и отключение служб DiagTrack и dmwappushservice.",
         vals: &[
             lm(pol!("DataCollection"), "AllowTelemetry", D(0), None),
@@ -75,6 +80,7 @@ static TWEAKS: &[Tweak] = &[
     },
     Tweak {
         id: "adid", name: "Рекламный идентификатор", group: "Приватность", risk: "safe", recommended: true,
+        impact: "Только приватность, на скорость не влияет", perf: false,
         desc: "Приложения не смогут показывать рекламу по вашему профилю.",
         vals: &[
             cu(r"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo", "Enabled", D(0), Some(D(1))),
@@ -84,12 +90,14 @@ static TWEAKS: &[Tweak] = &[
     },
     Tweak {
         id: "tailored", name: "Персональные советы по данным диагностики", group: "Приватность", risk: "safe", recommended: true,
+        impact: "Только приватность, на скорость не влияет", perf: false,
         desc: "Windows не будет подбирать советы и рекламу по собранной диагностике.",
         vals: &[cu(r"Software\Microsoft\Windows\CurrentVersion\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled", D(0), Some(D(1)))],
         stop: &[],
     },
     Tweak {
         id: "activity", name: "Журнал действий", group: "Приватность", risk: "safe", recommended: true,
+        impact: "Приватность и чуть меньше фоновой записи", perf: false,
         desc: "Не собирать и не отправлять историю открытых программ и файлов.",
         vals: &[
             lm(pol!("System"), "EnableActivityFeed", D(0), None),
@@ -100,6 +108,7 @@ static TWEAKS: &[Tweak] = &[
     },
     Tweak {
         id: "feedback", name: "Запросы отзывов", group: "Приватность", risk: "safe", recommended: true,
+        impact: "Меньше всплывающих окон", perf: false,
         desc: "Убирает всплывающие «Оцените Windows» и уведомления центра отзывов.",
         vals: &[
             cu(r"Software\Microsoft\Siuf\Rules", "NumberOfSIUFInPeriod", D(0), None),
@@ -109,6 +118,7 @@ static TWEAKS: &[Tweak] = &[
     },
     Tweak {
         id: "wer", name: "Отчёты об ошибках", group: "Приватность", risk: "caution", recommended: false,
+        impact: "После сбоев Windows не собирает и не отправляет отчёты в фоне", perf: true,
         desc: "Windows перестанет отправлять отчёты о сбоях в Microsoft. Иногда они помогают найти решение проблемы.",
         vals: &[lm(r"SOFTWARE\Microsoft\Windows\Windows Error Reporting", "Disabled", D(1), None)],
         stop: &[],
@@ -116,6 +126,7 @@ static TWEAKS: &[Tweak] = &[
     // ---------- Реклама и ИИ ----------
     Tweak {
         id: "suggest", name: "Реклама в «Пуске» и настройках", group: "Реклама и ИИ", risk: "safe", recommended: true,
+        impact: "Windows не ставит лишние игры — бережёт место", perf: false,
         desc: "Убирает «рекомендуемые» приложения и тихую установку игр вроде Candy Crush.",
         vals: &[
             cdm!("SystemPaneSuggestionsEnabled"),
@@ -129,18 +140,21 @@ static TWEAKS: &[Tweak] = &[
     },
     Tweak {
         id: "lockscreen", name: "Советы на экране блокировки", group: "Реклама и ИИ", risk: "safe", recommended: true,
+        impact: "Только чистота интерфейса", perf: false,
         desc: "Без «интересных фактов» и рекламы поверх обоев блокировки.",
         vals: &[cdm!("RotatingLockScreenOverlayEnabled"), cdm!("SubscribedContent-338387Enabled")],
         stop: &[],
     },
     Tweak {
         id: "bing", name: "Bing в поиске «Пуска»", group: "Реклама и ИИ", risk: "safe", recommended: true,
+        impact: "Поиск в «Пуске» быстрее и работает без интернета", perf: true,
         desc: "Поиск ищет только на компьютере и не отправляет запросы в интернет.",
         vals: &[cu(r"Software\Policies\Microsoft\Windows\Explorer", "DisableSearchBoxSuggestions", D(1), None)],
         stop: &[],
     },
     Tweak {
         id: "copilot", name: "Copilot", group: "Реклама и ИИ", risk: "safe", recommended: true,
+        impact: "Убирает лишний процесс и кнопку", perf: false,
         desc: "Отключает встроенного ассистента и убирает его кнопку с панели задач.",
         vals: &[
             cu(r"Software\Policies\Microsoft\Windows\WindowsCopilot", "TurnOffWindowsCopilot", D(1), None),
@@ -150,12 +164,14 @@ static TWEAKS: &[Tweak] = &[
     },
     Tweak {
         id: "recall", name: "Recall (снимки экрана ИИ)", group: "Реклама и ИИ", risk: "safe", recommended: true,
+        impact: "Экономит место на диске и ресурсы на ПК с Copilot+", perf: true,
         desc: "Запрещает Windows периодически сохранять снимки экрана для поиска по истории.",
         vals: &[lm(pol!("WindowsAI"), "DisableAIDataAnalysis", D(1), None)],
         stop: &[],
     },
     Tweak {
         id: "widgets", name: "Виджеты и новости", group: "Реклама и ИИ", risk: "safe", recommended: false,
+        impact: "Минус фоновый процесс виджетов, обычно 100–200 МБ памяти", perf: true,
         desc: "Убирает панель новостей и погоды, которая висит в фоне.",
         vals: &[lm(r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", D(0), None)],
         stop: &[],
@@ -163,6 +179,7 @@ static TWEAKS: &[Tweak] = &[
     // ---------- Удобство и игры ----------
     Tweak {
         id: "gamedvr", name: "Фоновая запись игр (Game DVR)", group: "Удобство и игры", risk: "safe", recommended: true,
+        impact: "Меньше нагрузки на видеокарту и диск в играх", perf: true,
         desc: "Xbox Game Bar перестанет писать видео в фоне — меньше нагрузка в играх. Скриншоты Win+Alt+PrtSc пропадут.",
         vals: &[
             cu(r"System\GameConfigStore", "GameDVR_Enabled", D(0), Some(D(1))),
@@ -172,18 +189,21 @@ static TWEAKS: &[Tweak] = &[
     },
     Tweak {
         id: "ext", name: "Показывать расширения файлов", group: "Удобство и игры", risk: "safe", recommended: true,
+        impact: "Безопасность: видно подделки вроде «фото.jpg.exe»", perf: false,
         desc: "Видно, где «фото.jpg», а где «фото.jpg.exe».",
         vals: &[cu(ADV, "HideFileExt", D(0), Some(D(1)))],
         stop: &[],
     },
     Tweak {
         id: "endtask", name: "«Завершить задачу» на панели задач", group: "Удобство и игры", risk: "safe", recommended: false,
+        impact: "Удобство", perf: false,
         desc: "ПКМ по зависшей программе на панели задач — и она закрыта, без диспетчера задач.",
         vals: &[cu(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings", "TaskbarEndTask", D(1), None)],
         stop: &[],
     },
     Tweak {
         id: "classicmenu", name: "Классическое контекстное меню", group: "Удобство и игры", risk: "safe", recommended: false,
+        impact: "Удобство", perf: false,
         desc: "Полное меню по правой кнопке без «Показать дополнительные параметры». Только Windows 11, после перезапуска проводника.",
         vals: &[cu(r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32", "", S(""), None)],
         stop: &[],
@@ -199,6 +219,8 @@ pub struct TweakInfo {
     desc: &'static str,
     risk: &'static str,
     recommended: bool,
+    impact: &'static str,
+    perf: bool,
     admin: bool,
     on: bool,
 }
@@ -225,6 +247,8 @@ pub fn list() -> Vec<TweakInfo> {
             desc: t.desc,
             risk: t.risk,
             recommended: t.recommended,
+            impact: t.impact,
+            perf: t.perf,
             admin: t.vals.iter().any(|v| v.hive == Hive::Lm),
             on: t.vals.iter().all(is_set),
         })

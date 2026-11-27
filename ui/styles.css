@@ -95,7 +95,7 @@ svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-widt
 .hero-main, .hero-side, .tip { position: relative; }
 .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .08em; color: var(--text-2); }
 .big { margin: 6px 0 14px; display: flex; align-items: baseline; gap: 6px; }
-#bigNum {
+#bigNum, #twNum {
   font: 700 72px/1 var(--display); letter-spacing: -.02em;
   background: linear-gradient(180deg, var(--num-a) 30%, color-mix(in srgb, var(--accent) 45%, var(--num-b)) 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
 }
@@ -255,3 +255,6 @@ body.theme-light .modal-box, body.theme-light .toast { box-shadow: 0 10px 30px r
 }
 .ab-text { flex: 1; min-width: 0; }
 .ab-rp { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 13px; cursor: pointer; }
+.impact { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-2); }
+.impact svg.i { width: 14px; height: 14px; }
+.impact.perf { color: var(--ok); }
