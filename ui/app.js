@@ -2,7 +2,8 @@
 
 const T = window.__TAURI__;
 const invoke = T ? T.core.invoke : mockInvoke;
-const listen = T ? T.event.listen : async () => null;
+const MOCK_L = {};
+const listen = T ? T.event.listen : async (name, f) => { (MOCK_L[name] ||= []).push(f); return () => (MOCK_L[name] = MOCK_L[name].filter((x) => x !== f)); };
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -427,32 +428,35 @@ $("#folderInput").onkeydown = (e) => e.key === "Enter" && $("#folderAdd").click(
 /* ---------- Заглушка для просмотра в обычном браузере ---------- */
 function mockInvoke(cmd, args) {
   const C = [
-    ["temp", "Временные файлы Windows", "Система", true, 3.1e9, 3],
-    ["crash", "Краш-дампы и отчёты об ошибках", "Система", true, 6.4e8, 0],
-    ["drivers", "Остатки установщиков драйверов", "Игры и драйверы", true, 1.2e9, 0],
-    ["shaders", "Кеш шейдеров", "Игры и драйверы", false, 4.8e9, 0],
-    ["steam", "Логи и веб-кеш Steam", "Игры и драйверы", true, 2.1e8, 0],
-    ["roblox", "Логи Roblox", "Игры и драйверы", true, 9.6e7, 0],
-    ["discord", "Кеш Discord", "Браузеры и мессенджеры", true, 7.7e8, 0],
-    ["browsers", "Кеш браузеров", "Браузеры и мессенджеры", true, 1.9e9, 0],
-    ["dev", "Кеши пакетных менеджеров", "Разработка", false, 2.6e9, 0],
+    ["temp", "Временные файлы Windows", "Система", true, 3.1e9, 3, "Папки Temp. Файлы младше суток пропускаем — ими могут пользоваться открытые программы."],
+    ["crash", "Краш-дампы и отчёты об ошибках", "Система", true, 6.4e8, 0, "Снимки памяти упавших программ и очередь отчётов Windows Error Reporting."],
+    ["drivers", "Остатки установщиков драйверов", "Игры и драйверы", true, 1.2e9, 0, "Распакованные установщики NVIDIA и AMD в корне системного диска."],
+    ["shaders", "Кеш шейдеров", "Игры и драйверы", false, 4.8e9, 0, "DirectX / NVIDIA / AMD / Intel. Первый запуск игр после очистки может подтормаживать."],
+    ["steam", "Логи и веб-кеш Steam", "Игры и драйверы", true, 2.1e8, 0, "Логи клиента, дампы и кеш встроенного браузера. Игры и сохранения не трогаются."],
+    ["roblox", "Логи Roblox", "Игры и драйверы", true, 9.6e7, 0, "Логи клиента и Studio. Места (.rbxl) и модели не трогаются."],
+    ["discord", "Кеш Discord", "Браузеры и мессенджеры", true, 7.7e8, 0, "Кеш картинок и кода. Переписка и настройки не трогаются."],
+    ["browsers", "Кеш браузеров", "Браузеры и мессенджеры", true, 1.9e9, 0, "Chrome, Edge, Яндекс, Brave, Opera, Firefox. Пароли, история и вкладки остаются."],
+    ["dev", "Кеши пакетных менеджеров", "Разработка", false, 2.6e9, 0, "npm, pip, Yarn, Gradle, Cargo. Пакеты скачаются заново при следующей сборке."],
   ];
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const emit = (n, payload) => (MOCK_L[n] || []).forEach((f) => f({ payload }));
+  const steps = async (n, ids, ms) => { for (let i = 0; i < ids.length; i++) { await wait(ms); emit(n, { id: ids[i], done: i + 1, total: ids.length }); } };
   const DEF = { extensions: ["blend", "fbx", "psd", "kra", "rbxl", "aep"], folders: [], quarantine: true, quarantine_days: 7, scan_on_start: false, theme: "dark", accent: "#ffffff", backdrop: "none", bg_image: "", bg_dim: 60, animations: true };
   mockInvoke.s ||= structuredClone(DEF);
   if (cmd === "default_settings") return Promise.resolve(structuredClone(DEF));
   if (cmd === "protect_groups") return Promise.resolve([["Blender и 3D", ["blend", "fbx", "obj", "glb"]], ["Roblox", ["rbxl", "rbxlx", "rbxm", "rbxmx"]], ["Видео и монтаж", ["mp4", "mov", "aep"]], ["Музыка и звук", ["mp3", "wav"]]]);
   switch (cmd) {
     case "get_categories":
-      return Promise.resolve(C.map(([id, name, group, on]) => ({ id, name, group, default_on: on, available: id !== "steam", desc: "Описание категории для предпросмотра." })));
+      return Promise.resolve(C.map(([id, name, group, on, , , desc]) => ({ id, name, group, default_on: on, available: true, desc })));
     case "scan":
-      return wait(900).then(() => C.map(([id, , , , bytes, p]) => ({ id, bytes, files: Math.round(bytes / 9e5), protected: p, protected_examples: p ? ["animation_v3.blend", "rig_final.blend1", "autosave.blend"] : [], recent: 0 })));
+      return steps("scan-progress", C.map((c) => c[0]), 190).then(() => C.map(([id, , , , bytes, p]) => ({ id, bytes, files: Math.round(bytes / 9e5), protected: p, protected_examples: p ? ["animation_v3.blend", "rig_final.blend1", "autosave.blend"] : [], recent: 0 })));
     case "clean":
-      return wait(900).then(() => ({ freed: 6.9e9, files: 7120, failed: 14, quarantined: true }));
+      return steps("clean-progress", args.ids, 260).then(() => ({ freed: args.ids.reduce((s, id) => s + C.find((c) => c[0] === id)[4], 0), files: 8120, failed: 0, quarantined: true }));
     case "get_settings": return Promise.resolve(structuredClone(mockInvoke.s));
     case "save_settings": mockInvoke.s = args.settings; return Promise.resolve();
     case "default_extensions": return Promise.resolve(["blend", "fbx", "psd"]);
-    case "quarantine_list": return Promise.resolve([{ id: Date.now() - 864e5, files: 7120, bytes: 6.9e9 }]);
+    case "quarantine_restore": mockInvoke.restored = true; return Promise.resolve([8120, 0]);
+    case "quarantine_list": if (mockInvoke.restored) return Promise.resolve([]); return Promise.resolve([{ id: Date.now() - 864e5, files: 7120, bytes: 6.9e9 }]);
     default: return Promise.resolve([0, 0]);
   }
 }
