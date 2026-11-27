@@ -404,7 +404,7 @@ $("#extAdd").onclick = () => {
   $("#extInput").value = "";
   saveProtect();
 };
-$("#extInput").onkeydown = (e) => e.key === "Enter" && $("#extAdd").click();
+$("#extInput").onkeydown = (e) => { if (e.key === "Enter") $("#extAdd").click(); };
 $("#extReset").onclick = async () => { settings.extensions = await invoke("default_extensions"); saveProtect(); };
 $("#folderAdd").onclick = () => {
   const v = $("#folderInput").value.trim();
@@ -413,7 +413,7 @@ $("#folderAdd").onclick = () => {
   $("#folderInput").value = "";
   saveProtect();
 };
-$("#folderInput").onkeydown = (e) => e.key === "Enter" && $("#folderAdd").click();
+$("#folderInput").onkeydown = (e) => { if (e.key === "Enter") $("#folderAdd").click(); };
 
 /* ---------- Старт ---------- */
 
