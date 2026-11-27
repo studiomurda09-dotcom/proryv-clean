@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proryv Clean</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="titlebar" data-tauri-drag-region>
+    <div class="tb-left" data-tauri-drag-region>
+      <span class="brand" data-tauri-drag-region><img src="logo.png" alt="" data-tauri-drag-region>Proryv Clean</span>
+      <span class="ver" id="ver" data-tauri-drag-region>v0.1.0</span>
+    </div>
+    <div class="tb-right">
+      <button class="win-btn" id="btnMin" title="Свернуть"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button class="win-btn close" id="btnClose" title="Закрыть"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+  </div>
+
+  <div class="app">
+    <nav class="sidebar">
+      <a data-page="clean" class="active"><svg class="i" viewBox="0 0 24 24"><path d="M3 21l7-7M14 4l6 6-7 7-6-6zM10 8l6 6"/></svg>Очистка</a>
+      <a data-page="quarantine"><svg class="i" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>Карантин</a>
+      <a data-page="protect"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Защита</a>
+      <div class="grow"></div>
+      <a data-page="settings"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Настройки</a>
+      <a data-page="about"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>О программе</a>
+    </nav>
+
+    <main class="content">
+      <!-- Очистка -->
+      <section class="page active" id="page-clean">
+        <div class="hero">
+          <svg class="waves" id="waves" viewBox="0 0 520 260" preserveAspectRatio="none"></svg>
+          <div class="hero-main">
+            <div class="eyebrow" id="stateLabel">ГОТОВО К ПРОВЕРКЕ</div>
+            <div class="big"><span id="bigNum">0</span><span class="unit" id="bigUnit">ГБ</span></div>
+            <div class="bar"><i id="bar"></i></div>
+            <div class="bar-sub" id="barSub">Сначала только смотрим — ничего не удалится без вашего подтверждения.</div>
+          </div>
+          <div class="hero-side">
+            <button class="btn primary" id="btnMain">Сканировать</button>
+            <button class="btn ghost hidden" id="btnRescan">Пересканировать</button>
+          </div>
+          <div class="tip">
+            <p id="tip"></p>
+            <div class="dots" id="dots"></div>
+          </div>
+        </div>
+        <div id="groups"></div>
+      </section>
+
+      <!-- Карантин -->
+      <section class="page" id="page-quarantine">
+        <h1>Карантин</h1>
+        <p class="sub">Удалённые файлы сначала попадают сюда. Через 7 дней они стираются сами, а до этого всё можно вернуть на место в один клик.</p>
+        <div class="list" id="qList"></div>
+      </section>
+
+      <!-- Защита -->
+      <section class="page" id="page-protect">
+        <h1>Защита</h1>
+        <p class="sub">Эти файлы Proryv Clean не тронет никогда — даже если они лежат в Temp или кеше. Например, Blender пишет туда автосохранения.</p>
+
+        <h2>Защищённые расширения</h2>
+        <div class="card">
+          <div id="extChips"></div>
+          <div class="add-row">
+            <input id="extInput" placeholder="Например: ma или .spp" spellcheck="false">
+            <button class="btn ghost" id="extAdd">Добавить</button>
+            <button class="btn link" id="extReset">Вернуть по умолчанию</button>
+          </div>
+        </div>
+
+        <h2>Защищённые папки</h2>
+        <div class="card">
+          <div id="folderList" class="folders"></div>
+          <div class="add-row">
+            <input id="folderInput" placeholder="D:\Проекты\Анимации" spellcheck="false">
+            <button class="btn ghost" id="folderAdd">Добавить</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Настройки -->
+      <section class="page" id="page-settings">
+        <h1>Настройки</h1>
+        <p class="sub">Всё сохраняется само — кнопки «Сохранить» нет.</p>
+        <h2>Внешний вид</h2>
+        <div class="list">
+          <div class="row-item"><div class="ri-text"><div>Тема</div><small>Тёмная, чёрная (для OLED-экранов) или светлая.</small></div>
+            <select data-setting="theme"><option value="dark">Тёмная</option><option value="black">Чёрная</option><option value="light">Светлая</option></select></div>
+          <div class="row-item"><div class="ri-text"><div>Акцентный цвет</div><small>Кнопки, прогресс, галочки и переключатели.</small></div>
+            <div class="swatches" id="swatches"></div></div>
+          <div class="row-item"><div class="ri-text"><div>Картинка на фоне</div><small>Своя картинка под интерфейсом. Хранится в настройках — исходный файл можно удалить.</small></div>
+            <button class="btn ghost sm" id="bgPick">Выбрать…</button><button class="btn link sm" id="bgClear">Убрать</button>
+            <input type="file" id="bgFile" accept="image/*" hidden></div>
+          <div class="row-item" id="bgDimRow"><div class="ri-text"><div>Затемнение картинки</div><small>Чтобы текст хорошо читался.</small></div>
+            <span class="mono" id="bgDimVal"></span><input type="range" min="0" max="90" step="5" data-setting="bg_dim" class="range"></div>
+          <div class="row-item"><div class="ri-text"><div>Прозрачность окна</div><small>Сквозь окно размыто виден рабочий стол. Mica и Acrylic работают только в Windows 11.</small></div>
+            <select data-setting="backdrop"><option value="none">Нет</option><option value="mica">Mica</option><option value="acrylic">Acrylic</option></select></div>
+          <label class="row-item"><div class="ri-text"><div>Анимации</div><small>Отключите для слабых ПК.</small></div>
+            <span class="switch"><input type="checkbox" data-setting="animations"><i></i></span></label>
+        </div>
+
+        <h2>Очистка</h2>
+        <div class="list">
+          <label class="row-item"><div class="ri-text"><div>Удалять через карантин</div><small>Файлы можно вернуть, пока не выйдет срок. Если выключить — удаляются сразу.</small></div>
+            <span class="switch"><input type="checkbox" data-setting="quarantine"><i></i></span></label>
+          <div class="row-item"><div class="ri-text"><div>Срок карантина</div><small>Через сколько дней файлы из карантина стираются окончательно.</small></div>
+            <select data-setting="quarantine_days" data-num><option value="3">3 дня</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select></div>
+          <label class="row-item"><div class="ri-text"><div>Сканировать при запуске</div><small>Сразу показывать, сколько места можно освободить. Без подтверждения ничего не удаляется.</small></div>
+            <span class="switch"><input type="checkbox" data-setting="scan_on_start"><i></i></span></label>
+        </div>
+
+        <h2>Данные</h2>
+        <div class="list">
+          <div class="row-item"><div class="ri-text"><div>Сбросить настройки</div><small>Тема, цвет, защита и параметры очистки вернутся к стандартным.</small></div>
+            <button class="btn ghost sm" id="resetAll">Сбросить</button></div>
+        </div>
+      </section>
+
+      <!-- О программе -->
+      <section class="page" id="page-about">
+        <div class="about">
+          <img class="logo" src="logo.png" alt="">
+          <h1>Proryv Clean <span class="ver" id="aboutVer"></span></h1>
+          <p class="sub">Безопасная очистка Windows для геймеров, художников и разработчиков. Написано на Rust.</p>
+          <div class="list narrow">
+            <div class="row-item"><div class="ri-text"><div>Обновления</div><small>Скоро новые версии будут ставиться прямо из программы.</small></div><button class="btn ghost sm" disabled>Скоро</button></div>
+            <div class="row-item"><div class="ri-text"><div>Discord-сервер</div><small>Новости, помощь и другие утилиты Proryv.</small></div><button class="btn primary sm" data-discord>Открыть</button></div>
+            <div class="row-item"><div class="ri-text"><div>Лицензия</div></div><span class="mono">GPL-3.0</span></div>
+            <div class="row-item"><div class="ri-text"><div>Движок</div></div><span class="mono">Rust + Tauri</span></div>
+          </div>
+          <h2>Принципы</h2>
+        </div>
+        <div class="list narrow">
+          <div class="row-item"><div class="ri-text"><div>Бесплатно. Навсегда</div><small>Как и все утилиты Proryv — без подписок, платных версий и «премиума».</small></div></div>
+          <div class="row-item"><div class="ri-text"><div>Только известные папки</div><small>Чистим кеши и логи по списку, а не «ищем мусор» по всему диску.</small></div></div>
+          <div class="row-item"><div class="ri-text"><div>Ваши проекты в безопасности</div><small>.blend, .psd, .fbx, .rbxl и десятки других форматов защищены всегда.</small></div></div>
+          <div class="row-item"><div class="ri-text"><div>Без чистки реестра</div><small>Она не ускоряет Windows, а только ломает программы. Мы её не делаем.</small></div></div>
+          <div class="row-item"><div class="ri-text"><div>Без рекламы и телеметрии</div><small>Открытый код, никаких фоновых процессов и сбора данных.</small></div></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal hidden" id="modal">
+    <div class="modal-box">
+      <h3 id="mTitle"></h3>
+      <p id="mText"></p>
+      <div class="modal-actions">
+        <button class="btn ghost" id="mCancel">Отмена</button>
+        <button class="btn primary" id="mOk">Да</button>
+      </div>
+    </div>
+  </div>
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

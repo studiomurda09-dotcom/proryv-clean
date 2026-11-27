@@ -1,0 +1,458 @@
+"use strict";
+
+const T = window.__TAURI__;
+const invoke = T ? T.core.invoke : mockInvoke;
+const listen = T ? T.event.listen : async () => null;
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const ICON = {
+  check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  shield: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>',
+};
+
+function fmt(b) {
+  const u = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return [b.toLocaleString("ru-RU", { maximumFractionDigits: b < 10 && i > 0 ? 1 : 0 }), u[i]];
+}
+const fmtS = (b) => fmt(b).join(" ");
+const plural = (n, a, b, c) => { const m = n % 100, k = n % 10; return m > 10 && m < 20 ? c : k === 1 ? a : k > 1 && k < 5 ? b : c; };
+const filesWord = (n) => `${n.toLocaleString("ru-RU")} ${plural(n, "файл", "файла", "файлов")}`;
+
+function toast(text) {
+  const t = $("#toast");
+  t.textContent = text;
+  t.classList.remove("hidden");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.add("hidden"), 2600);
+}
+
+function ask(title, text, ok = "Да", danger = false) {
+  return new Promise((resolve) => {
+    $("#mTitle").textContent = title;
+    $("#mText").textContent = text;
+    $("#mOk").textContent = ok;
+    $("#mOk").className = "btn " + (danger ? "danger" : "primary");
+    $("#modal").classList.remove("hidden");
+    const done = (v) => { $("#modal").classList.add("hidden"); resolve(v); };
+    $("#mOk").onclick = () => done(true);
+    $("#mCancel").onclick = () => done(false);
+  });
+}
+
+/* ---------- Окно и навигация ---------- */
+if (T) {
+  const w = T.window.getCurrentWindow();
+  $("#btnMin").onclick = () => w.minimize();
+  $("#btnClose").onclick = () => w.close();
+  T.app.getVersion().then((v) => ($("#ver").textContent = $("#aboutVer").textContent = "v" + v));
+}
+
+document.querySelectorAll(".sidebar a").forEach((a) => (a.onclick = () => show(a.dataset.page)));
+function show(page) {
+  document.querySelectorAll(".sidebar a").forEach((a) => a.classList.toggle("active", a.dataset.page === page));
+  document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + page));
+  if (page === "quarantine") loadQuarantine();
+  if (page === "protect") renderProtect();
+}
+
+/* ---------- Волны и подсказки (как в установщике Proryv) ---------- */
+(function waves() {
+  let d = "";
+  for (let i = 0; i < 28; i++) {
+    const o = i * 5.5;
+    d += `<path d="M-20 ${200 + o * 0.4} C 110 ${120 + o}, 230 ${300 - o * 0.6}, 540 ${90 + o * 1.1}" stroke-opacity="${(0.05 + i * 0.006).toFixed(3)}"/>`;
+  }
+  $("#waves").innerHTML = d;
+})();
+
+const TIPS = [
+  "Файлы .blend, .psd, .fbx и другие проекты не удаляются никогда — даже из Temp.",
+  "Удалённое сначала попадает в карантин: всё можно вернуть в течение 7 дней.",
+  "Свежие файлы не трогаем — ими может пользоваться открытая программа.",
+  "Никакой «чистки реестра»: она не ускоряет Windows, а только ломает программы.",
+  "Бесплатно навсегда: без рекламы, телеметрии и платных версий. Открытый код.",
+];
+let tipIdx = 0;
+$("#dots").innerHTML = TIPS.map(() => "<span></span>").join("");
+function showTip() {
+  const p = $("#tip");
+  p.style.opacity = 0;
+  setTimeout(() => {
+    p.textContent = TIPS[tipIdx];
+    p.style.opacity = 1;
+    document.querySelectorAll("#dots span").forEach((s, i) => s.classList.toggle("on", i === tipIdx));
+    tipIdx = (tipIdx + 1) % TIPS.length;
+  }, 250);
+}
+showTip();
+setInterval(showTip, 6000);
+
+/* ---------- Очистка ---------- */
+let cats = [];
+let results = {};
+let state = "idle"; // idle | scanning | ready | cleaning | done
+const sel = new Set();
+
+function setBar(p) { $("#bar").style.width = p + "%"; }
+function setBig(num, unit, label) {
+  $("#bigNum").textContent = num;
+  $("#bigUnit").textContent = unit;
+  if (label) $("#stateLabel").textContent = label;
+}
+function selectedIds() { return [...sel].filter((id) => results[id] && results[id].bytes > 0); }
+function selectedBytes() { return selectedIds().reduce((s, id) => s + results[id].bytes, 0); }
+function selectedFiles() { return selectedIds().reduce((s, id) => s + results[id].files, 0); }
+
+function rowHtml(c) {
+  const r = results[c.id];
+  let size;
+  if (!c.available) size = '<span class="ri-size muted">не найдено</span>';
+  else if (r) size = r.bytes ? `<span class="ri-size">${fmtS(r.bytes)}</span>` : '<span class="ri-size muted">чисто</span>';
+  else if (state === "scanning") size = '<span class="spin"></span>';
+  else size = '<span class="ri-size muted">—</span>';
+  const shield = r && r.protected
+    ? `<small class="shield">${ICON.shield}Защищено: ${filesWord(r.protected)} — ${r.protected_examples.map(esc).join(", ")}${r.protected > r.protected_examples.length ? "…" : ""}</small>`
+    : "";
+  const on = sel.has(c.id) && c.available;
+  return `<label class="row-item ${c.available ? "" : "off"}">
+    <input type="checkbox" data-id="${c.id}" ${on ? "checked" : ""} ${c.available ? "" : "disabled"}>
+    <span class="check">${ICON.check}</span>
+    <div class="ri-text"><div>${esc(c.name)}</div><small>${esc(c.desc)}</small>${shield}</div>
+    ${size}
+  </label>`;
+}
+
+function renderGroups() {
+  const groups = [...new Set(cats.map((c) => c.group))];
+  $("#groups").innerHTML = groups
+    .map((g) => `<h2>${esc(g)}</h2><div class="list">${cats.filter((c) => c.group === g).map(rowHtml).join("")}</div>`)
+    .join("");
+  $("#groups").querySelectorAll("input").forEach((inp) => {
+    inp.onchange = () => {
+      inp.checked ? sel.add(inp.dataset.id) : sel.delete(inp.dataset.id);
+      updateTotal();
+    };
+  });
+}
+
+function updateTotal() {
+  if (state !== "ready") return;
+  const b = selectedBytes();
+  const [n, u] = fmt(b);
+  setBig(n, u, "МОЖНО ОСВОБОДИТЬ");
+  $("#btnMain").textContent = b ? "Очистить" : "Нечего чистить";
+  $("#btnMain").disabled = !b;
+}
+
+async function doScan() {
+  state = "scanning";
+  results = {};
+  renderGroups();
+  setBar(0);
+  setBig("0", "%", "СКАНИРОВАНИЕ");
+  $("#barSub").textContent = "Смотрим, что можно убрать…";
+  $("#btnMain").disabled = true;
+  $("#btnRescan").classList.add("hidden");
+  const un = await listen("scan-progress", (e) => {
+    const p = Math.round((e.payload.done / e.payload.total) * 100);
+    setBig(String(p), "%");
+    setBar(p);
+    $("#barSub").textContent = `Проверено ${e.payload.done} из ${e.payload.total}`;
+  });
+  try {
+    const res = await invoke("scan");
+    res.forEach((r) => (results[r.id] = r));
+  } catch (err) {
+    toast("Ошибка сканирования: " + err);
+  } finally {
+    if (un) un();
+  }
+  state = "ready";
+  renderGroups();
+  setBar(100);
+  const all = Object.values(results);
+  const prot = all.reduce((s, r) => s + r.protected, 0);
+  const files = all.reduce((s, r) => s + r.files, 0);
+  $("#barSub").textContent = `Найдено ${filesWord(files)}` + (prot ? ` · защищено ${prot}` : "");
+  $("#btnMain").disabled = false;
+  $("#btnRescan").classList.remove("hidden");
+  updateTotal();
+}
+
+async function doClean() {
+  const ids = selectedIds();
+  const how = settings.quarantine
+    ? `Файлы уйдут в карантин — их можно вернуть в течение ${settings.quarantine_days} ${plural(settings.quarantine_days, "дня", "дней", "дней")}.`
+    : "Карантин выключен — файлы удалятся сразу.";
+  const ok = await ask(
+    `Очистить ${fmtS(selectedBytes())}?`,
+    `${filesWord(selectedFiles())} в ${ids.length} ${plural(ids.length, "категории", "категориях", "категориях")}.\n${how}\nЗащищённые файлы останутся на месте.`,
+    "Очистить"
+  );
+  if (!ok) return;
+
+  state = "cleaning";
+  $("#btnMain").disabled = true;
+  $("#btnRescan").classList.add("hidden");
+  setBig("0", "%", "ОЧИСТКА");
+  setBar(0);
+  const un = await listen("clean-progress", (e) => {
+    const p = Math.round((e.payload.done / e.payload.total) * 100);
+    setBig(String(p), "%");
+    setBar(p);
+    const c = cats.find((x) => x.id === e.payload.id);
+    $("#barSub").textContent = c ? c.name + "…" : "";
+  });
+  let rep;
+  try {
+    rep = await invoke("clean", { ids });
+  } catch (err) {
+    toast("Ошибка очистки: " + err);
+    state = "ready";
+    $("#btnMain").disabled = false;
+    return;
+  } finally {
+    if (un) un();
+  }
+  state = "done";
+  setBar(100);
+  const [n, u] = fmt(rep.freed);
+  setBig(n, u, rep.quarantined ? "УБРАНО В КАРАНТИН" : "ОСВОБОЖДЕНО");
+  $("#barSub").textContent =
+    filesWord(rep.files) + (rep.failed ? ` · пропущено ${rep.failed} (заняты программами или нет прав)` : "");
+  ids.forEach((id) => delete results[id]);
+  renderGroups();
+  $("#btnMain").textContent = "Сканировать снова";
+  $("#btnMain").disabled = false;
+}
+
+$("#btnMain").onclick = () => (state === "ready" ? doClean() : doScan());
+$("#btnRescan").onclick = doScan;
+
+/* ---------- Карантин ---------- */
+async function loadQuarantine() {
+  const list = await invoke("quarantine_list");
+  if (!list.length) {
+    $("#qList").innerHTML = '<div class="empty">Карантин пуст</div>';
+    return;
+  }
+  $("#qList").innerHTML = list
+    .map((s) => `<div class="row-item">
+      <div class="ri-text"><div>${new Date(s.id).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}</div>
+      <small>${filesWord(s.files)} · ${fmtS(s.bytes)} · сотрётся ${new Date(s.id + settings.quarantine_days * 864e5).toLocaleDateString("ru-RU")}</small></div>
+      <button class="btn ghost sm" data-restore="${s.id}">Вернуть</button>
+      <button class="btn danger sm" data-purge="${s.id}">Удалить навсегда</button>
+    </div>`)
+    .join("");
+  $("#qList").querySelectorAll("[data-restore]").forEach((b) => (b.onclick = async () => {
+    const [ok, failed] = await invoke("quarantine_restore", { id: Number(b.dataset.restore) });
+    toast(`Возвращено: ${ok}` + (failed ? ` · не удалось: ${failed}` : ""));
+    loadQuarantine();
+  }));
+  $("#qList").querySelectorAll("[data-purge]").forEach((b) => (b.onclick = async () => {
+    if (!(await ask("Удалить навсегда?", "Эти файлы больше нельзя будет вернуть.", "Удалить", true))) return;
+    await invoke("quarantine_purge", { id: Number(b.dataset.purge) });
+    toast("Удалено");
+    loadQuarantine();
+  }));
+}
+
+/* ---------- Настройки и внешний вид (как в Proryv) ---------- */
+let settings = null;
+const ACCENTS = ["#ffffff", "#7cc4e4", "#9fb4a3", "#a78bfa", "#f472b6", "#fb923c", "#facc15", "#4ade80", "#60a5fa"];
+let lastBackdrop = null;
+
+function contrastText(hex) {
+  const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 140 ? "#111111" : "#ffffff";
+}
+
+function applyLook() {
+  const s = settings;
+  const body = document.body;
+  // Белый акцент на светлой теме не виден — подменяем на почти чёрный.
+  const acc = s.theme === "light" && s.accent.toLowerCase() === "#ffffff" ? "#1b1b1b" : s.accent;
+  document.documentElement.style.setProperty("--accent", acc);
+  document.documentElement.style.setProperty("--accent-fg", contrastText(acc));
+  body.classList.toggle("no-anim", !s.animations);
+  body.classList.remove("theme-light", "theme-black", "backdrop-mica", "backdrop-acrylic", "sim-backdrop");
+  if (s.theme !== "dark") body.classList.add("theme-" + s.theme);
+  if (s.backdrop !== "none") {
+    body.classList.add("backdrop-" + s.backdrop);
+    if (!T) body.classList.add("sim-backdrop");
+  }
+  if (T && s.backdrop !== lastBackdrop) invoke("set_backdrop", { backdrop: s.backdrop }).catch(() => {});
+  lastBackdrop = s.backdrop;
+  body.classList.toggle("has-bg", !!s.bg_image);
+  body.style.setProperty("--bg-image", s.bg_image ? `url("${s.bg_image}")` : "none");
+  body.style.setProperty("--bg-dim", String(s.bg_dim / 100));
+  $("#bgDimRow").classList.toggle("hidden", !s.bg_image);
+  $("#bgClear").classList.toggle("hidden", !s.bg_image);
+  $("#bgDimVal").textContent = s.bg_dim + "%";
+  document.querySelectorAll("#swatches button").forEach((b) => b.classList.toggle("sel", b.dataset.color === s.accent));
+}
+
+function syncControls() {
+  document.querySelectorAll("[data-setting]").forEach((el) => {
+    const v = settings[el.dataset.setting];
+    if (el.type === "checkbox") el.checked = !!v;
+    else el.value = v;
+  });
+  applyLook();
+}
+
+let saveTimer;
+function saveSoon(delay = 400) {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => invoke("save_settings", { settings }).catch((e) => toast("Не удалось сохранить: " + e)), delay);
+}
+function setSetting(key, value) {
+  settings[key] = value;
+  syncControls();
+  saveSoon();
+}
+
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  if (!el.dataset || !el.dataset.setting) return;
+  const v = el.type === "checkbox" ? el.checked : el.type === "range" || "num" in el.dataset ? Number(el.value) : el.value;
+  setSetting(el.dataset.setting, v);
+});
+document.addEventListener("input", (e) => {
+  if (e.target.type === "range" && e.target.dataset.setting) setSetting(e.target.dataset.setting, Number(e.target.value));
+});
+
+$("#swatches").innerHTML = ACCENTS.map((c) => `<button data-color="${c}" style="background:${c}" title="${c}"></button>`).join("");
+$("#swatches").onclick = (e) => e.target.dataset.color && setSetting("accent", e.target.dataset.color);
+
+$("#bgPick").onclick = () => $("#bgFile").click();
+$("#bgClear").onclick = () => setSetting("bg_image", "");
+$("#bgFile").onchange = (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = () => {
+    // Ужимаем до 1920 px, чтобы настройки не раздувались.
+    const k = Math.min(1, 1920 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * k);
+    c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    setSetting("bg_image", c.toDataURL("image/jpeg", 0.82));
+  };
+  img.onerror = () => toast("Не удалось открыть картинку");
+  img.src = url;
+  e.target.value = "";
+};
+
+$("#resetAll").onclick = async () => {
+  if (!(await ask("Сбросить настройки?", "Тема, цвет, защищённые расширения и папки, параметры очистки вернутся к стандартным.", "Сбросить", true))) return;
+  settings = await invoke("default_settings");
+  syncControls();
+  renderProtect();
+  saveSoon(0);
+  toast("Настройки сброшены");
+};
+
+document.querySelectorAll("[data-discord]").forEach((b) => (b.onclick = () => (T ? invoke("open_link", { kind: "discord" }).catch((e) => toast(String(e))) : toast("Откроется Discord"))));
+
+/* ---------- Защита ---------- */
+function saveProtect() {
+  saveSoon(0);
+  renderProtect();
+}
+let protectGroups = [];
+function renderProtect() {
+  const on = new Set(settings.extensions);
+  const chip = (e) => on.has(e)
+    ? `<span class="chip">.${esc(e)}<button data-off="${esc(e)}" title="Не защищать">×</button></span>`
+    : `<button class="chip off" data-on="${esc(e)}" title="Снова защищать">.${esc(e)} <b>+</b></button>`;
+  const known = new Set(protectGroups.flatMap(([, ex]) => ex));
+  const custom = settings.extensions.filter((e) => !known.has(e));
+  const groups = [...protectGroups];
+  if (custom.length) groups.push(["Свои", custom]);
+  $("#extChips").innerHTML = groups
+    .map(([name, ex]) => `<div class="chip-group"><div class="cg-name">${esc(name)}</div><div class="chips">${ex.map(chip).join("")}</div></div>`)
+    .join("");
+  $("#extChips").querySelectorAll("[data-off]").forEach((b) => (b.onclick = () => {
+    settings.extensions = settings.extensions.filter((e) => e !== b.dataset.off);
+    saveProtect();
+  }));
+  $("#extChips").querySelectorAll("[data-on]").forEach((b) => (b.onclick = () => {
+    settings.extensions.push(b.dataset.on);
+    saveProtect();
+  }));
+  $("#folderList").innerHTML = settings.folders.length
+    ? settings.folders.map((f, i) => `<div class="folder"><span>${esc(f)}</span><button class="btn link sm" data-i="${i}">Убрать</button></div>`).join("")
+    : '<small>Пока нет. Добавьте папки с проектами, которые нельзя трогать ни при каких условиях.</small>';
+  $("#folderList").querySelectorAll("button").forEach((b) => (b.onclick = () => {
+    settings.folders.splice(Number(b.dataset.i), 1);
+    saveProtect();
+  }));
+}
+$("#extAdd").onclick = () => {
+  const v = $("#extInput").value.trim().replace(/^\.+/, "").toLowerCase();
+  if (!/^[a-z0-9_-]{1,16}$/.test(v)) return toast("Введите расширение, например: ma");
+  if (!settings.extensions.includes(v)) settings.extensions.push(v);
+  $("#extInput").value = "";
+  saveProtect();
+};
+$("#extInput").onkeydown = (e) => e.key === "Enter" && $("#extAdd").click();
+$("#extReset").onclick = async () => { settings.extensions = await invoke("default_extensions"); saveProtect(); };
+$("#folderAdd").onclick = () => {
+  const v = $("#folderInput").value.trim();
+  if (!/^[a-zA-Z]:\\/.test(v)) return toast("Укажите полный путь, например D:\\Проекты");
+  if (!settings.folders.includes(v)) settings.folders.push(v);
+  $("#folderInput").value = "";
+  saveProtect();
+};
+$("#folderInput").onkeydown = (e) => e.key === "Enter" && $("#folderAdd").click();
+
+/* ---------- Старт ---------- */
+(async function init() {
+  settings = await invoke("get_settings");
+  protectGroups = await invoke("protect_groups");
+  syncControls();
+  cats = await invoke("get_categories");
+  cats.forEach((c) => c.default_on && c.available && sel.add(c.id));
+  renderGroups();
+  if (settings.scan_on_start) doScan();
+})();
+
+/* ---------- Заглушка для просмотра в обычном браузере ---------- */
+function mockInvoke(cmd, args) {
+  const C = [
+    ["temp", "Временные файлы Windows", "Система", true, 3.1e9, 3],
+    ["crash", "Краш-дампы и отчёты об ошибках", "Система", true, 6.4e8, 0],
+    ["drivers", "Остатки установщиков драйверов", "Игры и драйверы", true, 1.2e9, 0],
+    ["shaders", "Кеш шейдеров", "Игры и драйверы", false, 4.8e9, 0],
+    ["steam", "Логи и веб-кеш Steam", "Игры и драйверы", true, 2.1e8, 0],
+    ["roblox", "Логи Roblox", "Игры и драйверы", true, 9.6e7, 0],
+    ["discord", "Кеш Discord", "Браузеры и мессенджеры", true, 7.7e8, 0],
+    ["browsers", "Кеш браузеров", "Браузеры и мессенджеры", true, 1.9e9, 0],
+    ["dev", "Кеши пакетных менеджеров", "Разработка", false, 2.6e9, 0],
+  ];
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const DEF = { extensions: ["blend", "fbx", "psd", "kra", "rbxl", "aep"], folders: [], quarantine: true, quarantine_days: 7, scan_on_start: false, theme: "dark", accent: "#ffffff", backdrop: "none", bg_image: "", bg_dim: 60, animations: true };
+  mockInvoke.s ||= structuredClone(DEF);
+  if (cmd === "default_settings") return Promise.resolve(structuredClone(DEF));
+  if (cmd === "protect_groups") return Promise.resolve([["Blender и 3D", ["blend", "fbx", "obj", "glb"]], ["Roblox", ["rbxl", "rbxlx", "rbxm", "rbxmx"]], ["Видео и монтаж", ["mp4", "mov", "aep"]], ["Музыка и звук", ["mp3", "wav"]]]);
+  switch (cmd) {
+    case "get_categories":
+      return Promise.resolve(C.map(([id, name, group, on]) => ({ id, name, group, default_on: on, available: id !== "steam", desc: "Описание категории для предпросмотра." })));
+    case "scan":
+      return wait(900).then(() => C.map(([id, , , , bytes, p]) => ({ id, bytes, files: Math.round(bytes / 9e5), protected: p, protected_examples: p ? ["animation_v3.blend", "rig_final.blend1", "autosave.blend"] : [], recent: 0 })));
+    case "clean":
+      return wait(900).then(() => ({ freed: 6.9e9, files: 7120, failed: 14, quarantined: true }));
+    case "get_settings": return Promise.resolve(structuredClone(mockInvoke.s));
+    case "save_settings": mockInvoke.s = args.settings; return Promise.resolve();
+    case "default_extensions": return Promise.resolve(["blend", "fbx", "psd"]);
+    case "quarantine_list": return Promise.resolve([{ id: Date.now() - 864e5, files: 7120, bytes: 6.9e9 }]);
+    default: return Promise.resolve([0, 0]);
+  }
+}
