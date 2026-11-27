@@ -10,7 +10,7 @@
   <div class="titlebar" data-tauri-drag-region>
     <div class="tb-left" data-tauri-drag-region>
       <span class="brand" data-tauri-drag-region><img src="logo.png" alt="" data-tauri-drag-region>Proryv Clean</span>
-      <span class="ver" id="ver" data-tauri-drag-region>v0.1.0</span>
+      <span class="ver" id="ver" data-tauri-drag-region>v0.2.0</span>
     </div>
     <div class="tb-right">
       <button class="win-btn" id="btnMin" title="Свернуть"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -23,6 +23,7 @@
       <a data-page="clean" class="active"><svg class="i" viewBox="0 0 24 24"><path d="M3 21l7-7M14 4l6 6-7 7-6-6zM10 8l6 6"/></svg>Очистка</a>
       <a data-page="quarantine"><svg class="i" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>Карантин</a>
       <a data-page="protect"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Защита</a>
+      <a data-page="tweaks"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Твики</a>
       <div class="grow"></div>
       <a data-page="settings"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Настройки</a>
       <a data-page="about"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>О программе</a>
@@ -83,6 +84,30 @@
         </div>
       </section>
 
+      <!-- Твики -->
+      <section class="page" id="page-tweaks">
+        <div class="hero">
+          <svg class="waves" viewBox="0 0 520 260" preserveAspectRatio="none"></svg>
+          <div class="hero-main">
+            <div class="eyebrow" id="twLabel">ТВИКИ WINDOWS</div>
+            <div class="big"><span id="twNum">0</span><span class="unit" id="twUnit">из 0</span></div>
+            <div class="bar"><i id="twBar"></i></div>
+            <div class="bar-sub">Телеметрия, реклама, Copilot и мелкие неудобства. Всё возвращается одним переключателем.</div>
+          </div>
+          <div class="hero-side">
+            <button class="btn primary" id="twRec">Рекомендуемые</button>
+            <button class="btn ghost" id="twReset">Вернуть всё</button>
+          </div>
+        </div>
+        <div id="twGroups"></div>
+        <div class="apply-bar hidden" id="twApply">
+          <div class="ab-text"><b id="twPending"></b><small id="twAdmin"></small></div>
+          <label class="ab-rp"><span class="switch"><input type="checkbox" id="twRp" checked><i></i></span>Точка восстановления</label>
+          <button class="btn link sm" id="twCancel">Отмена</button>
+          <button class="btn primary sm" id="twGo">Применить</button>
+        </div>
+      </section>
+
       <!-- Настройки -->
       <section class="page" id="page-settings">
         <h1>Настройки</h1>
@@ -139,7 +164,7 @@
           <div class="row-item"><div class="ri-text"><div>Бесплатно. Навсегда</div><small>Как и все утилиты Proryv — без подписок, платных версий и «премиума».</small></div></div>
           <div class="row-item"><div class="ri-text"><div>Только известные папки</div><small>Чистим кеши и логи по списку, а не «ищем мусор» по всему диску.</small></div></div>
           <div class="row-item"><div class="ri-text"><div>Ваши проекты в безопасности</div><small>.blend, .psd, .fbx, .rbxl и десятки других форматов защищены всегда.</small></div></div>
-          <div class="row-item"><div class="ri-text"><div>Без чистки реестра</div><small>Она не ускоряет Windows, а только ломает программы. Мы её не делаем.</small></div></div>
+          <div class="row-item"><div class="ri-text"><div>Без «чистки реестра»</div><small>Она не ускоряет Windows, а только ломает программы. Твики меняют только конкретные настройки и откатываются одним кликом.</small></div></div>
           <div class="row-item"><div class="ri-text"><div>Без рекламы и телеметрии</div><small>Открытый код, никаких фоновых процессов и сбора данных.</small></div></div>
         </div>
       </section>

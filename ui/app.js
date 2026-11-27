@@ -57,6 +57,7 @@ function show(page) {
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + page));
   if (page === "quarantine") loadQuarantine();
   if (page === "protect") renderProtect();
+  if (page === "tweaks") loadTweaks();
 }
 
 /* ---------- Волны и подсказки (как в установщике Proryv) ---------- */
@@ -66,7 +67,7 @@ function show(page) {
     const o = i * 5.5;
     d += `<path d="M-20 ${200 + o * 0.4} C 110 ${120 + o}, 230 ${300 - o * 0.6}, 540 ${90 + o * 1.1}" stroke-opacity="${(0.05 + i * 0.006).toFixed(3)}"/>`;
   }
-  $("#waves").innerHTML = d;
+  document.querySelectorAll(".waves").forEach((w) => (w.innerHTML = d));
 })();
 
 const TIPS = [
@@ -415,6 +416,81 @@ $("#folderAdd").onclick = () => {
 $("#folderInput").onkeydown = (e) => e.key === "Enter" && $("#folderAdd").click();
 
 /* ---------- Старт ---------- */
+
+/* ---------- Твики ---------- */
+let tweaks = [];
+const twWant = new Map(); // id -> желаемое состояние, если отличается от текущего
+
+const ICON_LOCK = '<svg class="i tw-admin" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+
+async function loadTweaks() {
+  tweaks = await invoke("tweaks_list");
+  twWant.clear();
+  renderTweaks();
+}
+
+function twState(t) { return twWant.has(t.id) ? twWant.get(t.id) : t.on; }
+
+function renderTweaks() {
+  const groups = [...new Set(tweaks.map((t) => t.group))];
+  $("#twGroups").innerHTML = groups.map((g) => `<h2>${esc(g)}</h2><div class="list">${tweaks.filter((t) => t.group === g).map((t) => `
+    <label class="row-item ${twWant.has(t.id) ? "changed" : ""}">
+      <div class="ri-text">
+        <div class="ri-title">${esc(t.name)}
+          <span class="badge ${t.risk}">${t.risk === "safe" ? "безопасно" : "осторожно"}</span>
+          ${t.recommended ? '<span class="badge rec">рекомендуем</span>' : ""}
+          ${t.admin ? `<span title="Нужны права администратора">${ICON_LOCK}</span>` : ""}
+        </div>
+        <small>${esc(t.desc)}</small>
+      </div>
+      <span class="switch"><input type="checkbox" data-tw="${t.id}" ${twState(t) ? "checked" : ""}><i></i></span>
+    </label>`).join("")}</div>`).join("");
+  $("#twGroups").querySelectorAll("input[data-tw]").forEach((inp) => {
+    inp.onchange = () => setTweak(inp.dataset.tw, inp.checked);
+  });
+  updateTweakSummary();
+}
+
+function setTweak(id, v) {
+  const t = tweaks.find((x) => x.id === id);
+  v === t.on ? twWant.delete(id) : twWant.set(id, v);
+  renderTweaks();
+}
+
+function updateTweakSummary() {
+  const on = tweaks.filter(twState).length;
+  $("#twNum").textContent = on;
+  $("#twUnit").textContent = "из " + tweaks.length;
+  $("#twBar").style.width = (tweaks.length ? (on / tweaks.length) * 100 : 0) + "%";
+  $("#twLabel").textContent = twWant.size ? "ЕСТЬ НЕПРИМЕНЁННЫЕ ИЗМЕНЕНИЯ" : on ? "ТВИКОВ ПРИМЕНЕНО" : "ТВИКИ WINDOWS";
+  const n = twWant.size;
+  $("#twApply").classList.toggle("hidden", !n);
+  $("#twPending").textContent = `${n} ${plural(n, "изменение", "изменения", "изменений")}`;
+  const admin = [...twWant.keys()].some((id) => tweaks.find((t) => t.id === id).admin);
+  $("#twAdmin").textContent = admin ? "Windows попросит права администратора — один раз на всё." : "Права администратора не нужны.";
+  $("#twRp").closest(".ab-rp").classList.toggle("hidden", !admin);
+}
+
+$("#twRec").onclick = () => { tweaks.forEach((t) => t.recommended && !t.on ? twWant.set(t.id, true) : null); renderTweaks(); };
+$("#twReset").onclick = () => { twWant.clear(); tweaks.forEach((t) => t.on && twWant.set(t.id, false)); renderTweaks(); };
+$("#twCancel").onclick = () => { twWant.clear(); renderTweaks(); };
+$("#twGo").onclick = async () => {
+  const on = [...twWant].filter(([, v]) => v).map(([id]) => id);
+  const off = [...twWant].filter(([, v]) => !v).map(([id]) => id);
+  $("#twGo").disabled = true;
+  try {
+    tweaks = await invoke("tweaks_apply", { on, off, restorePoint: $("#twRp").checked });
+    twWant.clear();
+    renderTweaks();
+    toast("Готово. Часть изменений заработает после перезапуска проводника или ПК.");
+  } catch (e) {
+    toast(String(e));
+    await loadTweaks();
+  } finally {
+    $("#twGo").disabled = false;
+  }
+};
+
 (async function init() {
   settings = await invoke("get_settings");
   protectGroups = await invoke("protect_groups");
@@ -457,6 +533,15 @@ function mockInvoke(cmd, args) {
     case "default_extensions": return Promise.resolve(["blend", "fbx", "psd"]);
     case "quarantine_restore": mockInvoke.restored = true; return Promise.resolve([8120, 0]);
     case "quarantine_list": if (mockInvoke.restored) return Promise.resolve([]); return Promise.resolve([{ id: Date.now() - 864e5, files: 7120, bytes: 6.9e9 }]);
+    case "tweaks_list": return Promise.resolve(mockInvoke.tw ||= [
+      ["telemetry", "Телеметрия Windows", "Приватность", "safe", true, true, "Минимальный уровень сбора данных и отключение служб DiagTrack и dmwappushservice."],
+      ["adid", "Рекламный идентификатор", "Приватность", "safe", true, true, "Приложения не смогут показывать рекламу по вашему профилю."],
+      ["wer", "Отчёты об ошибках", "Приватность", "caution", false, true, "Windows перестанет отправлять отчёты о сбоях в Microsoft."],
+      ["copilot", "Copilot", "Реклама и ИИ", "safe", true, false, "Отключает встроенного ассистента и убирает его кнопку с панели задач."],
+      ["widgets", "Виджеты и новости", "Реклама и ИИ", "safe", false, true, "Убирает панель новостей и погоды, которая висит в фоне."],
+      ["ext", "Показывать расширения файлов", "Удобство и игры", "safe", true, false, "Видно, где «фото.jpg», а где «фото.jpg.exe»."],
+    ].map(([id, name, group, risk, recommended, admin, desc], i) => ({ id, name, group, risk, recommended, admin, desc, on: i === 5 })));
+    case "tweaks_apply": mockInvoke.tw.forEach((t) => { if (args.on.includes(t.id)) t.on = true; if (args.off.includes(t.id)) t.on = false; }); return Promise.resolve(structuredClone(mockInvoke.tw));
     default: return Promise.resolve([0, 0]);
   }
 }

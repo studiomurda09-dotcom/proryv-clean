@@ -2,6 +2,7 @@ mod categories;
 mod engine;
 mod protect;
 mod quarantine;
+mod tweaks;
 
 use engine::{CleanReport, Progress, ScanResult};
 use protect::Settings;
@@ -101,6 +102,18 @@ async fn quarantine_purge(id: u64) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || quarantine::purge(id)).await.map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn tweaks_list() -> Vec<tweaks::TweakInfo> {
+    tweaks::list()
+}
+
+#[tauri::command]
+async fn tweaks_apply(on: Vec<String>, off: Vec<String>, restore_point: bool) -> Result<Vec<tweaks::TweakInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || tweaks::apply(&on, &off, restore_point).map(|_| tweaks::list()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 fn apply_backdrop(window: &tauri::WebviewWindow, backdrop: &str) {
     use tauri::window::{Effect, EffectsBuilder};
     let effect = match backdrop {
@@ -152,6 +165,8 @@ pub fn run() {
             quarantine_restore,
             quarantine_purge,
             set_backdrop,
+            tweaks_list,
+            tweaks_apply,
             open_link
         ])
         .run(tauri::generate_context!())
