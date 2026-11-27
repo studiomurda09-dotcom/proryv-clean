@@ -104,7 +104,9 @@ async function startRecording() {
   });
   const stream = new MediaStream([...screen.getVideoTracks(), ...SFX.stream.getAudioTracks()]);
   mime = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus'].find((m) => MediaRecorder.isTypeSupported(m));
-  rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12_000_000, audioBitsPerSecond: 192_000 });
+  // ?vbr=2400 — битрейт видео в кбит/с (например, лёгкая версия для Discord).
+  const vbr = Number(new URLSearchParams(location.search).get('vbr')) || 12_000;
+  rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: vbr * 1000, audioBitsPerSecond: vbr < 12_000 ? 128_000 : 192_000 });
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const started = new Promise((r) => (rec.onstart = r));
   rec.start(1000);
@@ -118,7 +120,7 @@ async function stopRecording() {
   const blob = new Blob(chunks, { type: mime });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'proryv-clean-promo' + (mime.startsWith('video/mp4') ? '.mp4' : '.webm');
+  a.download = 'proryv-clean-promo' + (new URLSearchParams(location.search).get('vbr') ? '-discord' : '') + (mime.startsWith('video/mp4') ? '.mp4' : '.webm');
   document.body.appendChild(a); a.click();
 }
 

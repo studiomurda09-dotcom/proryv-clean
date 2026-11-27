@@ -5,3 +5,7 @@ dist/
 .claude/
 installer/gen/
 promo/out/
+installer/target/
+out/
+signed-app/
+signed-setup/

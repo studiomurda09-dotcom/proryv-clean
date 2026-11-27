@@ -19,7 +19,7 @@ page.on('console', (m) => m.type() === 'error' && console.log('console:', m.text
 page.on('crash', () => console.log('страница упала'));
 page.on('pageerror', (e) => console.log('ошибка на странице:', e.message));
 // EN=1 — английская версия ролика.
-await page.goto(`${base}/promo/index.html?rec=1${process.env.EN ? '&lang=en' : ''}`);
+await page.goto(`${base}/promo/index.html?rec=1${process.env.EN ? '&lang=en' : ''}${process.env.VBR ? '&vbr=' + process.env.VBR : ''}`);
 
 const download = await page.waitForEvent('download', { timeout: 240_000 });
 const raw = outDir + 'raw-' + download.suggestedFilename();

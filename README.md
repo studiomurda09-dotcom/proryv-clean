@@ -9,6 +9,9 @@
 Последняя версия — на странице [Releases](../../releases/latest): файл `ProryvClean-Setup-x.y.z.exe`.
 Установка для текущего пользователя, права администратора не нужны.
 
+> **Windows пишет «Интеллектуальное управление приложениями заблокировало приложение»?**
+> Это значит только то, что у файла пока нет цифровой подписи — мы её оформляем (бесплатная подпись для open-source через SignPath Foundation). Программа не вирус: весь исходный код открыт в этом репозитории, а установщик собирается автоматически на GitHub Actions.
+
 ## Что чистит
 
 | Группа | Что именно |
@@ -40,6 +43,16 @@ npm install
 ```
 
 Готовый установщик появится в `dist\`. Программа — `src-tauri` + `ui`, установщик — `installer`.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Committers and reviewers:** [studiomurda09-dotcom](https://github.com/studiomurda09-dotcom)
+- **Approvers:** [studiomurda09-dotcom](https://github.com/studiomurda09-dotcom)
+- Releases are built only by GitHub Actions from this repository ([release.yml](.github/workflows/release.yml)); every signing request is approved manually.
+
+**Privacy policy:** this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. It has no telemetry and works fully offline.
 
 ## Сообщество
 
