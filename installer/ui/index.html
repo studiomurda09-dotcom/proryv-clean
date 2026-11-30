@@ -100,7 +100,7 @@
 
   <div class="right">
     <div class="top" data-tauri-drag-region>
-      <span class="ver" id="ver" data-tauri-drag-region>v0.2.1</span>
+      <span class="ver" id="ver" data-tauri-drag-region>v0.3.0</span>
       <div class="wbtns">
         <button class="wbtn" id="min" title="Свернуть"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
         <button class="wbtn close" id="close" title="Закрыть"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -142,6 +142,45 @@
 
 <script>
 "use strict";
+/* Английский: те же строки, переводит наблюдатель. */
+const EN = {
+  "Свернуть": "Minimize", "Закрыть": "Close", "УСТАНОВКА": "SETUP", "УДАЛЕНИЕ": "UNINSTALL", "ОБНОВЛЕНИЕ": "UPDATE",
+  "Безопасная очистка Windows для геймеров, художников и разработчиков.": "Safe Windows cleaning for gamers, artists and developers.",
+  "Папка установки": "Install folder", "Ярлык на рабочем столе": "Desktop shortcut", "Запустить после установки": "Launch after setup",
+  "Удалить настройки и карантин": "Delete settings and quarantine", "В карантине могут лежать файлы, которые вы ещё хотели вернуть.": "Quarantine may hold files you still wanted to restore.",
+  "ПОДГОТОВКА": "PREPARING", "РАСПАКОВКА": "UNPACKING", "ЯРЛЫКИ": "SHORTCUTS", "ФИНАЛЬНЫЙ ШТРИХ": "FINISHING UP", "УДАЛЕНИЕ ФАЙЛОВ": "REMOVING FILES", "ГОТОВО": "DONE",
+  "Подготовка": "Preparing", "Распаковка": "Unpacking", "Ярлыки": "Shortcuts", "Финальный штрих": "Finishing up", "Удаление файлов": "Removing files", "Готово": "Done",
+  "Отмена": "Cancel", "Установить": "Install", "Обновить": "Update", "Удалить": "Uninstall", "Запустить": "Launch",
+  "Файлы .blend, .psd и .fbx не удаляются никогда — даже из Temp.": "Your .blend, .psd and .fbx files are never deleted — not even from Temp.",
+  "Удалённое сначала попадает в карантин — всё можно вернуть в один клик.": "Removed files go to quarantine first — restore everything in one click.",
+  "Свежие файлы не трогаем: ими может пользоваться открытая программа.": "Recent files are left alone: an open program may be using them.",
+  "Никакой «чистки реестра» — только то, что реально безопасно.": "No “registry cleaning” — only what is really safe.",
+  "Бесплатно навсегда — как и все утилиты Proryv. Без рекламы и телеметрии.": "Free forever, like all Proryv tools. No ads, no telemetry.",
+  "Ваши проекты и файлы на месте — удаляется только сама программа.": "Your projects and files stay — only the app is removed.",
+  "Новые утилиты Proryv выходят в нашем Discord.": "New Proryv tools are announced in our Discord.",
+  "Удалим программу, ярлыки и запись в «Установленных приложениях».": "We'll remove the app, its shortcuts and the Installed apps entry.",
+  "Proryv Clean уже установлен — поставим новую версию поверх. Настройки и карантин сохранятся.": "Proryv Clean is already installed — the new version goes on top. Settings and quarantine are kept.",
+  "Закрываем запущенную копию…": "Closing the running copy…", "Закрываем Proryv Clean…": "Closing Proryv Clean…", "Меню «Пуск» и рабочий стол": "Start menu and desktop", "Меню «Пуск»": "Start menu",
+  "Регистрируем в «Установленных приложениях»": "Registering in Installed apps", "Удаляем файлы программы": "Removing app files", "Убираем ярлыки": "Removing shortcuts",
+  "Убираем запись из «Установленных приложений»": "Removing the Installed apps entry", "Proryv Clean установлен": "Proryv Clean is installed",
+  "Proryv Clean удалён. Спасибо, что пользовались!": "Proryv Clean is removed. Thanks for using it!",
+  "Программа установлена, но ярлыки создать не удалось — найдите её через поиск Windows.": "The app is installed, but shortcuts could not be created — find it with Windows search.",
+};
+if (!/^(ru|be|uk|kk)/i.test(navigator.language || "ru")) {
+  document.documentElement.lang = "en";
+  const tr = (n) => {
+    if (n.nodeType === 3) {
+      const v = EN[n.nodeValue.trim().replace(/\s+/g, " ")] ?? n.nodeValue.replace(/^([\d.]+ \/ [\d.]+) МБ$/, "$1 MB");
+      if (v !== n.nodeValue) n.nodeValue = v;
+    } else if (n.nodeType === 1 && !/^(SCRIPT|STYLE)$/.test(n.tagName)) {
+      if (EN[n.title]) n.title = EN[n.title];
+      n.childNodes.forEach(tr);
+    }
+  };
+  tr(document.body);
+  new MutationObserver((l) => l.forEach((m) => (m.type === "characterData" ? tr(m.target) : m.addedNodes.forEach(tr))))
+    .observe(document.body, { subtree: true, childList: true, characterData: true });
+}
 const T = window.__TAURI__;
 const $ = (s) => document.querySelector(s);
 const invoke = T ? T.core.invoke : mock;
@@ -189,7 +228,7 @@ function startTips() {
 
 const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 let STEPS = ["Подготовка", "Распаковка", "Ярлыки", "Финальный штрих"];
-let mode = "install", busy = false, finished = false;
+let mode = "install", busy = false, finished = false, auto = false;
 
 function renderSteps(active) {
   $("#steps").innerHTML = STEPS.map((s, i) => {
@@ -227,6 +266,7 @@ async function run() {
     target = 100;
     renderSteps(STEPS.length);
     $("#sub").textContent = mode === "install" ? "Proryv Clean установлен" : "Proryv Clean удалён. Спасибо, что пользовались!";
+    if (auto) return invoke("finish", { launch: true });
     if (warn) { $("#err").textContent = warn; $("#err").style.color = "var(--text-2)"; $("#err").classList.remove("hidden"); }
     finished = true;
     $("#btnGo").textContent = mode === "install" && $("#launch").checked ? "Запустить" : "Закрыть";
@@ -251,6 +291,7 @@ $("#btnGo").onclick = () => {
 (async function init() {
   const info = await invoke("info");
   mode = info.mode;
+  auto = info.auto;
   $("#ver").textContent = "v" + info.version;
   $("#path").textContent = info.dir;
   if (mode === "uninstall") {
@@ -270,11 +311,12 @@ $("#btnGo").onclick = () => {
     $("#btnGo").textContent = "Обновить";
   }
   startTips();
+  if (auto) { $("#desktop").checked = false; run(); }
 })();
 
 /* Заглушка для просмотра в браузере */
 function mock(cmd) {
-  if (cmd === "info") return Promise.resolve({ mode: "install", dir: "C:\\Users\\you\\AppData\\Local\\Programs\\Proryv Clean", version: "0.2.1", installed: false });
+  if (cmd === "info") return Promise.resolve({ mode: "install", dir: "C:\\Users\\you\\AppData\\Local\\Programs\\Proryv Clean", version: "0.3.0", installed: false });
   if (cmd === "install") return new Promise((res) => {
     const subs = ["Закрываем запущенную копию…", "4.2 / 9.8 МБ", "Меню «Пуск» и рабочий стол", "Регистрируем…"];
     let p = 0;

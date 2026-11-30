@@ -10,7 +10,7 @@
   <div class="titlebar" data-tauri-drag-region>
     <div class="tb-left" data-tauri-drag-region>
       <span class="brand" data-tauri-drag-region><img src="logo.png" alt="" data-tauri-drag-region>Proryv Clean</span>
-      <span class="ver" id="ver" data-tauri-drag-region>v0.2.1</span>
+      <span class="ver" id="ver" data-tauri-drag-region>v0.3.0</span>
     </div>
     <div class="tb-right">
       <button class="win-btn" id="btnMin" title="Свернуть"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -21,10 +21,12 @@
   <div class="app">
     <nav class="sidebar">
       <a data-page="clean" class="active"><svg class="i" viewBox="0 0 24 24"><path d="M3 21l7-7M14 4l6 6-7 7-6-6zM10 8l6 6"/></svg>Очистка</a>
+      <a data-page="space"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="11" height="16" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1"/><rect x="17" y="14" width="4" height="6" rx="1"/></svg>Место</a>
       <a data-page="quarantine"><svg class="i" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>Карантин</a>
       <a data-page="protect"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Защита</a>
       <a data-page="tweaks"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Твики</a>
       <div class="grow"></div>
+      <button class="nav-update hidden" id="navUpdate"><b id="navUpdateText"></b><span>Обновить</span></button>
       <a data-page="settings"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Настройки</a>
       <a data-page="about"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>О программе</a>
     </nav>
@@ -52,10 +54,51 @@
         <div id="groups"></div>
       </section>
 
+      <!-- Место -->
+      <section class="page" id="page-space">
+        <div class="drives" id="spDrives" data-raw></div>
+        <div class="sp-empty" id="spEmpty">
+          <h1>Место</h1>
+          <p class="sub">Посмотрите, что и сколько занимает. Здесь ничего не удаляется — только просмотр.</p>
+          <p class="sub">Выберите диск — проверка обычно занимает от нескольких секунд до пары минут.</p>
+        </div>
+        <div class="card sp-wait hidden" id="spWait">
+          <b id="spWaitTitle"></b><div class="bar"><i id="spWaitBar"></i></div>
+          <small id="spWaitSub"></small><small class="mono" id="spWaitPath" data-raw></small>
+          <button class="btn ghost sm" id="spStop">Остановить</button>
+        </div>
+        <div class="sp-body hidden" id="spBody">
+          <div class="sp-top"><div class="tabs" id="spTabs"><button data-v="tree" class="on">Обзор</button><button data-v="files">Большие файлы</button><button data-v="dups">Дубликаты</button></div><small id="spTotal"></small></div>
+          <div class="spv" id="spv-tree">
+            <div class="sp-cols">
+              <div class="table"><div class="th"><span class="c-name">Имя</span><span class="c-pct">Доля</span><span class="c-size">Размер</span><span class="c-num">Файлов</span><span class="c-date">Изменён</span></div><div class="tb" id="spTree" data-raw></div></div>
+              <div class="kinds"><div class="th">По типам</div><div id="spKinds"></div></div>
+            </div>
+            <div class="crumbs" id="spCrumbs" data-raw></div>
+            <canvas id="spMap"></canvas>
+          </div>
+          <div class="spv hidden" id="spv-files">
+            <div class="filters"><input id="spQuery" placeholder="Поиск по имени" spellcheck="false">
+              <select id="spMin"><option value="0">Любой размер</option><option value="10485760">от 10 МБ</option><option value="104857600" selected>от 100 МБ</option><option value="1073741824">от 1 ГБ</option></select>
+              <select id="spOld"><option value="0">Любая дата</option><option value="180">Не менялись полгода</option><option value="365">Не менялись год</option><option value="1095">Не менялись 3 года</option></select>
+              <select id="spKind"></select></div>
+            <small id="spFilesSum"></small>
+            <div class="table"><div class="tb" id="spFiles" data-raw></div></div>
+          </div>
+          <div class="spv hidden" id="spv-dups">
+            <div class="filters"><small class="grow">Сравниваем содержимое, а не имена. Системные папки, Program Files и AppData пропускаем — там копии нужны самим программам.</small>
+              <select id="spDupMin"><option value="1048576">от 1 МБ</option><option value="10485760" selected>от 10 МБ</option><option value="104857600">от 100 МБ</option></select>
+              <button class="btn primary sm" id="spDupGo">Найти дубликаты</button></div>
+            <small id="spDupSum"></small>
+            <div class="table"><div class="tb" id="spDups" data-raw></div></div>
+          </div>
+        </div>
+      </section>
+
       <!-- Карантин -->
       <section class="page" id="page-quarantine">
         <h1>Карантин</h1>
-        <p class="sub">Удалённые файлы сначала попадают сюда. Через 7 дней они стираются сами, а до этого всё можно вернуть на место в один клик.</p>
+        <p class="sub">Удалённые файлы сначала попадают сюда. Когда выйдет срок из настроек, они стираются сами, а до этого всё можно вернуть на место в один клик.</p>
         <div class="list" id="qList"></div>
       </section>
 
@@ -139,6 +182,14 @@
             <span class="switch"><input type="checkbox" data-setting="scan_on_start"><i></i></span></label>
         </div>
 
+        <h2>Язык и обновления</h2>
+        <div class="list">
+          <div class="row-item"><div class="ri-text"><div>Язык</div></div>
+            <select data-setting="language"><option value="system">Как в Windows</option><option value="ru" data-raw>Русский</option><option value="en">English</option></select></div>
+          <div class="row-item"><div class="ri-text"><div>Проверять обновления при запуске</div><small>Программа спросит у GitHub номер последней версии. Больше ничего не отправляется.</small></div>
+            <select data-setting="check_updates"><option value="ask">Спросить</option><option value="on">Да</option><option value="off">Нет</option></select></div>
+        </div>
+
         <h2>Данные</h2>
         <div class="list">
           <div class="row-item"><div class="ri-text"><div>Сбросить настройки</div><small>Тема, цвет, защита и параметры очистки вернутся к стандартным.</small></div>
@@ -153,7 +204,7 @@
           <h1>Proryv Clean <span class="ver" id="aboutVer"></span></h1>
           <p class="sub">Безопасная очистка Windows для геймеров, художников и разработчиков. Написано на Rust.</p>
           <div class="list narrow">
-            <div class="row-item"><div class="ri-text"><div>Обновления</div><small>Скоро новые версии будут ставиться прямо из программы.</small></div><button class="btn ghost sm" disabled>Скоро</button></div>
+            <div class="row-item"><div class="ri-text"><div>Обновления</div><small id="upText">Новые версии ставятся прямо из программы.</small></div><button class="btn ghost sm" id="upBtn">Проверить</button></div>
             <div class="row-item"><div class="ri-text"><div>Discord-сервер</div><small>Новости, помощь и другие утилиты Proryv.</small></div><button class="btn primary sm" data-discord>Открыть</button></div>
             <div class="row-item"><div class="ri-text"><div>Лицензия</div></div><span class="mono">GPL-3.0</span></div>
             <div class="row-item"><div class="ri-text"><div>Движок</div></div><span class="mono">Rust + Tauri</span></div>
@@ -183,6 +234,8 @@
   </div>
   <div class="toast hidden" id="toast"></div>
 
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
+  <script src="space.js"></script>
 </body>
 </html>

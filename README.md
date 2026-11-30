@@ -21,6 +21,11 @@
 | Браузеры и мессенджеры | Кеш Chrome, Edge, Яндекс, Brave, Opera, Firefox, Discord — пароли, история и вкладки остаются |
 | Разработка | Кеши npm, pip, Yarn, Gradle, Cargo |
 
+## Место
+
+Вкладка «Место» показывает, что и сколько занимает: дерево папок, карта диска, большие файлы, разбивка по типам и дубликаты (сравнивается содержимое).
+Здесь **ничего не удаляется** — только просмотр. Жёсткие ссылки считаются один раз, размер — реально занятый на диске, файлы из облака не скачиваются.
+
 ## Твики Windows
 
 Отдельная вкладка: каждый твик — переключатель, всё возвращается обратно одним кликом.
@@ -37,7 +42,7 @@
 
 - **Только известные папки.** Никакого «поиска мусора» по всему диску.
 - **Ваши проекты защищены.** `.blend` (и `.blend1…`), `.fbx`, `.psd`, `.rbxl`, `.rbxm`, `.mp4`, `.mp3`, проекты After Effects, Premiere, DaVinci, FL Studio и десятки других форматов не удаляются никогда — даже из Temp, куда Blender пишет автосохранения. Список можно дополнить своими расширениями и папками.
-- **Карантин.** Удалённое сначала переносится в карантин, и всё можно вернуть в один клик (срок настраивается: 3–30 дней).
+- **Карантин.** Удалённое сначала переносится в карантин, и всё можно вернуть в один клик (срок настраивается: 3–30 дней). Даже если программа закроется посреди очистки.
 - **Без «чистки реестра».** Она не ускоряет Windows, а только ломает программы. Твики меняют только конкретные документированные настройки и откатываются.
 - **По ссылкам не ходим.** Символические ссылки и junction-папки пропускаются.
 
@@ -64,7 +69,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 - **Approvers:** [studiomurda09-dotcom](https://github.com/studiomurda09-dotcom)
 - Releases are built only by GitHub Actions from this repository ([release.yml](.github/workflows/release.yml)); every signing request is approved manually.
 
-**Privacy policy:** this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. It has no telemetry and works fully offline.
+**Privacy policy:** this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. It has no telemetry and works fully offline. Update checks are off until the user allows them; then the app requests the latest release number from GitHub, and downloads an update only when the user clicks “Update”.
 
 ## Сообщество
 

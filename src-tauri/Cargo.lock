@@ -2528,13 +2528,15 @@ dependencies = [
 
 [[package]]
 name = "proryv-clean"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "walkdir",
+ "windows-sys 0.61.2",
  "winreg 0.55.0",
 ]
 

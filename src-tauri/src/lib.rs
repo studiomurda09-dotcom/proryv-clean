@@ -2,7 +2,9 @@ mod categories;
 mod engine;
 mod protect;
 mod quarantine;
+mod space;
 mod tweaks;
+mod updater;
 
 use engine::{CleanReport, Progress, ScanResult};
 use protect::Settings;
@@ -53,9 +55,6 @@ async fn clean(app: AppHandle, ids: Vec<String>) -> Result<CleanReport, String> 
             let _ = app.emit("clean-progress", Progress { id: c.id.into(), done: i, total: cats.len() });
             engine::clean_category(c, &settings, &mut session, &mut rep);
         }
-        if let Some(s) = &session {
-            s.save().map_err(|e| e.to_string())?;
-        }
         Ok(rep)
     })
     .await
@@ -88,8 +87,8 @@ fn protect_groups() -> Vec<(&'static str, Vec<&'static str>)> {
 }
 
 #[tauri::command]
-fn quarantine_list() -> Vec<quarantine::SessionInfo> {
-    quarantine::list()
+async fn quarantine_list() -> Result<Vec<quarantine::SessionInfo>, String> {
+    tauri::async_runtime::spawn_blocking(quarantine::list).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -112,6 +111,68 @@ async fn tweaks_apply(on: Vec<String>, off: Vec<String>, restore_point: bool) ->
     tauri::async_runtime::spawn_blocking(move || tweaks::apply(&on, &off, restore_point).map(|_| tweaks::list()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn space_drives() -> Vec<space::Drive> {
+    space::drives()
+}
+
+#[tauri::command]
+async fn space_scan(app: AppHandle, root: String) -> Result<space::Summary, String> {
+    blocking(move || space::scan_drive(&root, |p| drop(app.emit("space-progress", p)))).await?
+}
+
+#[tauri::command]
+fn space_cancel() {
+    space::cancel();
+}
+
+#[tauri::command]
+async fn space_dir(id: u32) -> Result<space::DirView, String> {
+    blocking(move || space::tree()?.dir(id)).await?
+}
+
+#[tauri::command]
+async fn space_files(filter: space::Filter) -> Result<space::FileList, String> {
+    blocking(move || Ok(space::tree()?.files(&filter))).await?
+}
+
+#[tauri::command]
+async fn space_map(id: u32, w: f32, h: f32) -> Result<Vec<space::Tile>, String> {
+    blocking(move || space::tree()?.map(id, w, h)).await?
+}
+
+#[tauri::command]
+async fn space_dups(app: AppHandle, min_bytes: u64) -> Result<space::Dups, String> {
+    blocking(move || space::find_dups(min_bytes, |p| drop(app.emit("space-progress", p)))).await?
+}
+
+#[tauri::command]
+fn space_reveal(id: u32) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let path = space::tree()?.path(id).ok_or("нет такого файла")?;
+    // Кавычек в именах Windows не бывает, поэтому путь безопасно взять в кавычки целиком.
+    std::process::Command::new("explorer")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn update_check() -> Result<Option<updater::Update>, String> {
+    blocking(updater::check).await?
+}
+
+/// Скачивает, сверяет хеш и запускает установщик; он сам закроет и перезапустит программу.
+#[tauri::command]
+async fn update_install() -> Result<(), String> {
+    blocking(updater::install).await?
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
 
 fn apply_backdrop(window: &tauri::WebviewWindow, backdrop: &str) {
@@ -143,6 +204,7 @@ fn open_link(kind: String) -> Result<(), String> {
 }
 
 pub fn run() {
+    std::thread::spawn(updater::cleanup);
     std::thread::spawn(|| quarantine::purge_older_than_days(Settings::load().quarantine_days.max(1)));
     tauri::Builder::default()
         .setup(|app| {
@@ -167,6 +229,16 @@ pub fn run() {
             set_backdrop,
             tweaks_list,
             tweaks_apply,
+            space_drives,
+            space_scan,
+            space_cancel,
+            space_dir,
+            space_files,
+            space_map,
+            space_dups,
+            space_reveal,
+            update_check,
+            update_install,
             open_link
         ])
         .run(tauri::generate_context!())

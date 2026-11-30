@@ -115,6 +115,8 @@ struct Info {
     dir: String,
     version: &'static str,
     installed: bool,
+    /// Запущен самой программой для обновления: ставим сразу, без вопросов.
+    auto: bool,
 }
 
 /// Режим удаления — только если нас запустили как uninstall.exe из папки программы.
@@ -132,7 +134,7 @@ fn uninstall_dir() -> Option<PathBuf> {
 #[tauri::command]
 fn info() -> Info {
     match uninstall_dir() {
-        Some(d) => Info { mode: "uninstall", dir: d.display().to_string(), version: env!("CARGO_PKG_VERSION"), installed: true },
+        Some(d) => Info { mode: "uninstall", dir: d.display().to_string(), version: env!("CARGO_PKG_VERSION"), installed: true, auto: false },
         None => {
             let d = install_dir();
             Info {
@@ -140,6 +142,7 @@ fn info() -> Info {
                 installed: d.join(EXE_NAME).exists(),
                 dir: d.display().to_string(),
                 version: env!("CARGO_PKG_VERSION"),
+                auto: env::args().any(|a| a == "--update"),
             }
         }
     }
