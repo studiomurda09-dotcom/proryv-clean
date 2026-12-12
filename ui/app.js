@@ -191,7 +191,7 @@ async function doClean() {
   const ids = selectedIds();
   const q = settings.quarantine_days;
   const how = settings.quarantine
-    ? L(`Файлы уйдут в карантин — их можно вернуть в течение ${q} ${plural(q, "дня", "дней", "дней")}.`, `Files go to quarantine — you can restore them within ${q} days.`)
+    ? L(`Кеши удалятся сразу, а временные файлы уйдут в карантин — их можно вернуть в течение ${q} ${plural(q, "дня", "дней", "дней")}.`, `Caches are deleted right away; temporary files go to quarantine — you can restore them within ${q} days.`)
     : L("Карантин выключен — файлы удалятся сразу.", "Quarantine is off — files are deleted right away.");
   const ok = await ask(
     L(`Очистить ${fmtS(selectedBytes())}?`, `Clean ${fmtS(selectedBytes())}?`),
@@ -226,9 +226,15 @@ async function doClean() {
   state = "done";
   setBar(100);
   const [n, u] = fmt(rep.freed);
-  setBig(n, u, rep.quarantined ? "УБРАНО В КАРАНТИН" : "ОСВОБОЖДЕНО");
+  setBig(n, u, "ОСВОБОЖДЕНО");
   $("#barSub").textContent =
     filesWord(rep.files) + (rep.failed ? L(` · пропущено ${rep.failed} (заняты программами или нет прав)`, ` · skipped ${rep.failed} (in use or no access)`) : "");
+  // Карантин лежит на том же диске: пока он не стёрт, место не освобождается — говорим об этом прямо.
+  if (rep.quarantined) {
+    $("#barSub").insertAdjacentHTML("beforeend",
+      ` · <span data-raw>${L(`ещё ${fmtS(rep.quarantined)} в карантине`, `${fmtS(rep.quarantined)} more in quarantine`)}</span> <button class="btn ghost sm" id="btnFreeNow">Освободить сейчас</button>`);
+    $("#btnFreeNow").onclick = freeQuarantine;
+  }
   ids.forEach((id) => delete results[id]);
   renderGroups();
   $("#btnMain").textContent = "Сканировать снова";
@@ -239,8 +245,18 @@ $("#btnMain").onclick = () => (state === "ready" ? doClean() : doScan());
 $("#btnRescan").onclick = doScan;
 
 /* ---------- Карантин ---------- */
+async function freeQuarantine() {
+  if (!(await ask("Стереть весь карантин?", "Место освободится сразу, но вернуть эти файлы будет нельзя.", "Стереть", true))) return;
+  const freed = await invoke("quarantine_purge_all");
+  toast(L(`Освобождено ${fmtS(freed)}`, `Freed ${fmtS(freed)}`));
+  $("#btnFreeNow")?.remove();
+  loadQuarantine();
+}
+$("#btnPurgeAll").onclick = freeQuarantine;
+
 async function loadQuarantine() {
   const list = await invoke("quarantine_list");
+  $("#btnPurgeAll").classList.toggle("hidden", !list.length);
   if (!list.length) {
     $("#qList").innerHTML = '<div class="empty">Карантин пуст</div>';
     return;
@@ -565,6 +581,7 @@ async function startUpdates() {
   cats = await invoke("get_categories");
   cats.forEach((c) => c.default_on && c.available && sel.add(c.id));
   renderGroups();
+  if (!(await invoke("is_admin"))) toast(L("Запущено без прав администратора — системные папки Windows будут пропущены", "Running without administrator rights — Windows system folders will be skipped"));
   if (settings.scan_on_start) doScan();
   startUpdates();
 })();
@@ -595,7 +612,9 @@ function mockInvoke(cmd, args) {
     case "scan":
       return steps("scan-progress", C.map((c) => c[0]), 190).then(() => C.map(([id, , , , bytes, p]) => ({ id, bytes, files: Math.round(bytes / 9e5), protected: p, protected_examples: p ? ["animation_v3.blend", "rig_final.blend1", "autosave.blend"] : [], recent: 0 })));
     case "clean":
-      return steps("clean-progress", args.ids, 260).then(() => ({ freed: args.ids.reduce((s, id) => s + C.find((c) => c[0] === id)[4], 0), files: 8120, failed: 0, quarantined: true }));
+      return steps("clean-progress", args.ids, 260).then(() => ({ freed: args.ids.reduce((s, id) => s + C.find((c) => c[0] === id)[4], 0), files: 8120, failed: 0, quarantined: 2.1e9 }));
+    case "is_admin": return Promise.resolve(true);
+    case "quarantine_purge_all": return Promise.resolve(2.1e9);
     case "get_settings": return Promise.resolve(structuredClone(mockInvoke.s));
     case "save_settings": mockInvoke.s = args.settings; return Promise.resolve();
     case "default_extensions": return Promise.resolve(["blend", "fbx", "psd"]);

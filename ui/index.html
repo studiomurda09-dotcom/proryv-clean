@@ -10,7 +10,7 @@
   <div class="titlebar" data-tauri-drag-region>
     <div class="tb-left" data-tauri-drag-region>
       <span class="brand" data-tauri-drag-region><img src="logo.png" alt="" data-tauri-drag-region>Proryv Clean</span>
-      <span class="ver" id="ver" data-tauri-drag-region>v0.3.0</span>
+      <span class="ver" id="ver" data-tauri-drag-region>v0.4.0</span>
     </div>
     <div class="tb-right">
       <button class="win-btn" id="btnMin" title="Свернуть"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -98,7 +98,8 @@
       <!-- Карантин -->
       <section class="page" id="page-quarantine">
         <h1>Карантин</h1>
-        <p class="sub">Удалённые файлы сначала попадают сюда. Когда выйдет срок из настроек, они стираются сами, а до этого всё можно вернуть на место в один клик.</p>
+        <p class="sub">Временные файлы сначала попадают сюда. Когда выйдет срок из настроек, они стираются сами, а до этого всё можно вернуть на место в один клик. Пока файлы в карантине, место на диске они занимают.</p>
+        <button class="btn danger sm hidden" id="btnPurgeAll">Стереть всё и освободить место</button>
         <div class="list" id="qList"></div>
       </section>
 

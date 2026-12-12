@@ -173,13 +173,33 @@ pub fn purge(id: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Все сессии с диска, в том числе опустевшие: `list()` их не показывает, но журналы надо убирать.
+fn all_ids() -> Vec<u64> {
+    let mut ids: Vec<u64> = fs::read_dir(sessions_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.path().file_stem()?.to_str()?.parse().ok())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 pub fn purge_older_than_days(days: u64) {
     let limit = now_ms().saturating_sub(days * 24 * 3600 * 1000);
-    for s in list() {
-        if s.id < limit {
-            let _ = purge(s.id);
-        }
+    for id in all_ids().into_iter().filter(|&id| id < limit) {
+        let _ = purge(id);
     }
+}
+
+/// «Освободить сейчас»: стереть весь карантин. Возвращает освобождённые байты.
+pub fn purge_all() -> u64 {
+    let freed = list().iter().map(|s| s.bytes).sum();
+    for id in all_ids() {
+        let _ = purge(id);
+    }
+    freed
 }
 
 #[cfg(test)]

@@ -37,7 +37,7 @@ async fn scan(app: AppHandle) -> Result<Vec<ScanResult>, String> {
                     })
                 })
                 .collect();
-            handles.into_iter().map(|h| h.join().unwrap()).collect()
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
         })
     })
     .await
@@ -49,12 +49,27 @@ async fn clean(app: AppHandle, ids: Vec<String>) -> Result<CleanReport, String> 
     tauri::async_runtime::spawn_blocking(move || {
         let settings = Settings::load();
         let cats: Vec<_> = categories::all().into_iter().filter(|c| ids.iter().any(|i| i == c.id)).collect();
-        let mut session = settings.quarantine.then(quarantine::Session::new);
-        let mut rep = CleanReport { quarantined: settings.quarantine, ..Default::default() };
-        for (i, c) in cats.iter().enumerate() {
-            let _ = app.emit("clean-progress", Progress { id: c.id.into(), done: i, total: cats.len() });
-            engine::clean_category(c, &settings, &mut session, &mut rep);
-        }
+        let session = settings.quarantine.then(|| std::sync::Mutex::new(quarantine::Session::new()));
+        let total = cats.len();
+        let done = AtomicUsize::new(0);
+        // Категории чистятся параллельно, как и сканируются.
+        let parts: Vec<CleanReport> = std::thread::scope(|s| {
+            let hs: Vec<_> = cats
+                .iter()
+                .map(|c| {
+                    let (app, settings, session, done) = (&app, &settings, session.as_ref(), &done);
+                    s.spawn(move || {
+                        let r = engine::clean_category(c, settings, session);
+                        let n = done.fetch_add(1, Ordering::SeqCst) + 1;
+                        let _ = app.emit("clean-progress", Progress { id: c.id.into(), done: n, total });
+                        r
+                    })
+                })
+                .collect();
+            hs.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        let mut rep = CleanReport::default();
+        parts.into_iter().for_each(|p| rep.merge(p));
         Ok(rep)
     })
     .await
@@ -99,6 +114,16 @@ async fn quarantine_restore(id: u64) -> Result<(usize, usize), String> {
 #[tauri::command]
 async fn quarantine_purge(id: u64) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || quarantine::purge(id)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn quarantine_purge_all() -> Result<u64, String> {
+    blocking(quarantine::purge_all).await
+}
+
+#[tauri::command]
+fn is_admin() -> bool {
+    tweaks::is_elevated()
 }
 
 #[tauri::command]
@@ -226,6 +251,8 @@ pub fn run() {
             quarantine_list,
             quarantine_restore,
             quarantine_purge,
+            quarantine_purge_all,
+            is_admin,
             set_backdrop,
             tweaks_list,
             tweaks_apply,

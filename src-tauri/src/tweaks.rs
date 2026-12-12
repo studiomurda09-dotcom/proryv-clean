@@ -305,18 +305,43 @@ pub fn apply(on: &[String], off: &[String], restore_point: bool) -> Result<(), S
         }
     }
     if !lines.is_empty() {
-        if restore_point {
-            lines.insert(
-                0,
-                "powershell -NoProfile -Command \"Checkpoint-Computer -Description 'Proryv Clean: твики' -RestorePointType MODIFY_SETTINGS\" >nul 2>&1".into(),
-            );
+        let rp = "powershell -NoProfile -Command \"$n=@(Get-ComputerRestorePoint).Count; Checkpoint-Computer -Description 'Proryv Clean: твики' -RestorePointType MODIFY_SETTINGS; if (@(Get-ComputerRestorePoint).Count -le $n) { exit 1 }\" >nul 2>&1";
+        if is_elevated() {
+            // Программа уже от администратора: команды запускаем напрямую, без промежуточного файла.
+            if restore_point && !run_line(rp) {
+                return Err("Точка восстановления не создалась: Windows разрешает одну в сутки, или защита системы выключена. \
+                            Снимите галочку, чтобы применить без неё."
+                    .into());
+            }
+            errors += lines.iter().filter(|l| !run_line(l)).count();
+        } else {
+            if restore_point {
+                lines.insert(0, rp.into());
+            }
+            run_elevated(&lines)?;
         }
-        run_elevated(&lines)?;
     }
     if errors > 0 {
         return Err(format!("Не удалось изменить {errors} значений реестра"));
     }
     Ok(())
+}
+
+pub fn is_elevated() -> bool {
+    // SAFETY: функция без аргументов, только читает маркер процесса.
+    unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
+}
+
+/// Одна строка вида `reg add … >nul` через cmd. `sc stop` для остановленной службы
+/// и `reg delete` для отсутствующего значения — не ошибка.
+fn run_line(line: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    let ok = std::process::Command::new("cmd")
+        .raw_arg(format!("/C {line}"))
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .status()
+        .is_ok_and(|s| s.success());
+    ok || line.starts_with("sc stop") || line.starts_with("reg delete")
 }
 
 fn run_elevated(lines: &[String]) -> Result<(), String> {

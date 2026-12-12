@@ -244,7 +244,12 @@ fn finish(app: AppHandle, launch: bool) {
             .args(["/C", &format!("ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir.display())])
             .spawn();
     } else if launch {
-        let _ = Command::new(install_dir().join(EXE_NAME)).spawn();
+        let exe = install_dir().join(EXE_NAME);
+        // Программа просит права администратора: из обычного процесса CreateProcess откажет
+        // (ошибка 740), тогда запускаем через оболочку — Windows сама покажет окно UAC.
+        if Command::new(&exe).spawn().is_err() {
+            let _ = hidden("cmd").arg("/C").arg("start").arg("").arg(&exe).spawn();
+        }
     }
     app.exit(0);
 }

@@ -53,7 +53,7 @@ pub struct Tree {
 
 #[derive(Serialize)]
 pub struct Drive {
-    root: String,
+    pub root: String,
     label: String,
     total: u64,
     free: u64,
