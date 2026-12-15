@@ -3,6 +3,7 @@ mod engine;
 mod protect;
 mod quarantine;
 mod space;
+mod startup;
 mod tweaks;
 mod updater;
 
@@ -139,6 +140,17 @@ async fn tweaks_apply(on: Vec<String>, off: Vec<String>, restore_point: bool) ->
 }
 
 #[tauri::command]
+fn startup_list() -> Vec<startup::Item> {
+    startup::list()
+}
+
+#[tauri::command]
+fn startup_set(id: String, on: bool) -> Result<Vec<startup::Item>, String> {
+    startup::set(&id, on)?;
+    Ok(startup::list())
+}
+
+#[tauri::command]
 fn space_drives() -> Vec<space::Drive> {
     space::drives()
 }
@@ -256,6 +268,8 @@ pub fn run() {
             set_backdrop,
             tweaks_list,
             tweaks_apply,
+            startup_list,
+            startup_set,
             space_drives,
             space_scan,
             space_cancel,

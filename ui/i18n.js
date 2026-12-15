@@ -5,7 +5,7 @@
 
 const EN = {
   // Меню и окно
-  "Свернуть": "Minimize", "Закрыть": "Close", "Очистка": "Clean", "Место": "Space", "Карантин": "Quarantine", "Защита": "Protection", "Твики": "Tweaks",
+  "Свернуть": "Minimize", "Закрыть": "Close", "Очистка": "Clean", "Место": "Space", "Карантин": "Quarantine", "Защита": "Protection", "Твики": "Tweaks", "Автозагрузка": "Startup",
   "Настройки": "Settings", "О программе": "About", "Отмена": "Cancel", "Да": "Yes", "Нет": "No", "Не сейчас": "Not now",
 
   // Очистка
@@ -67,7 +67,13 @@ const EN = {
   // Твики
   "ТВИКИ WINDOWS": "WINDOWS TWEAKS", "ЕСТЬ НЕПРИМЕНЁННЫЕ ИЗМЕНЕНИЯ": "UNAPPLIED CHANGES", "ТВИКОВ ПРИМЕНЕНО": "TWEAKS APPLIED",
   "Рекомендуемые": "Recommended", "Вернуть всё": "Revert all", "Точка восстановления": "Restore point", "Применить": "Apply",
-  "безопасно": "safe", "осторожно": "caution", "рекомендуем": "recommended", "Нужны права администратора": "Needs administrator rights",
+  "безопасно": "safe", "осторожно": "caution", "рекомендуем": "recommended", "ярлык": "shortcut", "файл не найден": "file not found", "состояние не распознано": "state not recognized",
+  "ЗАПУСКАЮТСЯ С WINDOWS": "START WITH WINDOWS", "Ваши программы": "Your programs", "Пусто": "Empty",
+  "Чем меньше программ стартует с Windows, тем быстрее загрузка. Выключение ничего не удаляет: запись остаётся, вернуть можно тем же переключателем. Так же это делает Диспетчер задач.": "The fewer programs start with Windows, the faster it boots. Turning one off deletes nothing: the entry stays and the same switch brings it back. Task Manager does it the same way.",
+  "Здесь только автозагрузка вашей учётной записи. Службы, задачи Планировщика и программы для всех пользователей не показываем и не трогаем.": "Only your account's startup is shown here. Services, Task Scheduler tasks and programs for all users are not shown or touched.",
+  "У вашей учётной записи нет программ в автозагрузке.": "Your account has no startup programs.",
+  "У записей с пометкой «состояние не распознано» Windows хранит отметку в незнакомом виде. Их мы только показываем — переключить можно в Диспетчере задач.": "For entries marked “state not recognized”, Windows stores the flag in an unfamiliar format. We only show them — you can switch them in Task Manager.",
+  "Этой записи в автозагрузке уже нет": "This startup entry is gone", "Windows хранит состояние этой записи в незнакомом виде — не трогаем": "Windows stores this entry's state in an unfamiliar format, so we leave it alone", "Нужны права администратора": "Needs administrator rights",
   "Windows попросит права администратора — один раз на всё.": "Windows will ask for administrator rights once.", "Права администратора не нужны.": "No administrator rights needed.",
   "Готово. Часть изменений заработает после перезапуска проводника или ПК.": "Done. Some changes take effect after restarting Explorer or the PC.",
   "Нужно разрешение администратора — изменения для всей системы не применены": "Administrator permission is required — system-wide changes were not applied",

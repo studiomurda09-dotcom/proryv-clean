@@ -61,6 +61,7 @@ function show(page) {
   if (page === "space") loadSpace();
   if (page === "protect") renderProtect();
   if (page === "tweaks") loadTweaks();
+  if (page === "startup") loadStartup();
 }
 
 /* ---------- Волны и подсказки (как в установщике Proryv) ---------- */
@@ -527,6 +528,49 @@ $("#twGo").onclick = async () => {
   }
 };
 
+/* ---------- Автозагрузка ---------- */
+let startup = [];
+
+async function loadStartup() {
+  startup = await invoke("startup_list").catch((e) => (toast(String(e)), []));
+  renderStartup();
+}
+
+function renderStartup() {
+  const on = startup.filter((s) => s.state === "on").length;
+  $("#suNum").textContent = on;
+  $("#suUnit").textContent = L("из ", "of ") + startup.length;
+  $("#suBar").style.width = (startup.length ? (on / startup.length) * 100 : 0) + "%";
+  if (!startup.length) {
+    $("#suList").innerHTML = `<div class="row-item"><div class="ri-text"><div>Пусто</div><small>У вашей учётной записи нет программ в автозагрузке.</small></div></div>`;
+    return;
+  }
+  $("#suList").innerHTML = startup.map((s) => `
+    <label class="row-item">
+      <div class="ri-text">
+        <div class="ri-title"><span data-raw>${esc(s.name)}</span>
+          ${s.source === "folder" ? '<span class="badge rec">ярлык</span>' : ""}
+          ${s.missing ? '<span class="badge caution">файл не найден</span>' : ""}
+          ${s.state === "unknown" ? '<span class="badge caution">состояние не распознано</span>' : ""}
+        </div>
+        <small class="mono" data-raw title="${esc(s.command)}">${esc(s.command)}</small>
+      </div>
+      ${s.state === "unknown" ? "" : `<span class="switch"><input type="checkbox" data-su="${esc(s.id)}" ${s.state === "on" ? "checked" : ""}><i></i></span>`}
+    </label>`).join("");
+  $("#suList").querySelectorAll("input[data-su]").forEach((inp) => (inp.onchange = () => setStartup(inp.dataset.su, inp.checked)));
+  if (startup.some((s) => s.state === "unknown")) $("#suList").insertAdjacentHTML("beforeend", `<div class="row-item"><div class="ri-text"><small>У записей с пометкой «состояние не распознано» Windows хранит отметку в незнакомом виде. Их мы только показываем — переключить можно в Диспетчере задач.</small></div></div>`);
+}
+
+async function setStartup(id, on) {
+  try {
+    startup = await invoke("startup_set", { id, on });
+  } catch (e) {
+    toast(String(e));
+    startup = await invoke("startup_list").catch(() => startup);
+  }
+  renderStartup();
+}
+
 /* ---------- Обновления ---------- */
 let update = null;
 function showUpdate(text) {
@@ -629,7 +673,16 @@ function mockInvoke(cmd, args) {
       ["ext", "Показывать расширения файлов", "Удобство и игры", "safe", true, false, "Видно, где «фото.jpg», а где «фото.jpg.exe»."],
     ].map(([id, name, group, risk, recommended, admin, desc], i) => ({ id, name, group, risk, recommended, admin, desc, on: i === 5, perf: i === 0 || i === 4, impact: i === 0 || i === 4 ? "Меньше процессов в фоне" : "Только приватность, на скорость не влияет" })));
     case "tweaks_apply": mockInvoke.tw.forEach((t) => { if (args.on.includes(t.id)) t.on = true; if (args.off.includes(t.id)) t.on = false; }); return Promise.resolve(structuredClone(mockInvoke.tw));
-    case "update_check": return Promise.resolve({ version: "0.4.0", notes: "", size: 6.6e6 });
+    case "startup_list": return Promise.resolve(structuredClone(mockInvoke.su ||= [
+      { id: "run:Discord", name: "Discord", source: "run", command: '"C:\\Users\\Иван\\AppData\\Local\\Discord\\Update.exe" --processStart Discord.exe', state: "on", missing: false },
+      { id: "run:Steam", name: "Steam", source: "run", command: '"C:\\Program Files (x86)\\Steam\\steam.exe" -silent', state: "on", missing: false },
+      { id: "run:RiotClient", name: "RiotClient", source: "run", command: '"C:\\Riot Games\\Riot Client\\RiotClientServices.exe"', state: "off", missing: false },
+      { id: "run:OldTool", name: "OldTool", source: "run", command: '"C:\\Старое\\tool.exe" /tray', state: "on", missing: true },
+      { id: "run:Odd", name: "Odd", source: "run", command: "odd.exe", state: "unknown", missing: false },
+      { id: "folder:Заметки.lnk", name: "Заметки", source: "folder", command: "C:\\Users\\Иван\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Заметки.lnk", state: "on", missing: false },
+    ]));
+    case "startup_set": { const it = mockInvoke.su.find((s) => s.id === args.id); if (it.state === "unknown") return Promise.reject("Windows хранит состояние этой записи в незнакомом виде — не трогаем"); it.state = args.on ? "on" : "off"; return Promise.resolve(structuredClone(mockInvoke.su)); }
+    case "update_check": return Promise.resolve({ version: "0.5.0", notes: "", size: 6.6e6 });
     case "space_drives": return Promise.resolve([{ root: "C:\\", label: "Система", total: 5e11, free: 9e10 }, { root: "D:\\", label: "Игры", total: 1e12, free: 3.1e11 }]);
     case "space_scan": return steps("space-progress", ["a", "b", "c"], 300).then(() => ({ root: args.root, bytes: 4.1e11, files: 812345, denied: 12, kinds: [["game", 1.6e11], ["video", 9e10], ["app", 6e10], ["archive", 4e10], ["project", 3e10], ["other", 2e10], ["image", 1e10]].map(([kind, bytes]) => ({ kind, bytes, files: 1000 })) }));
     case "space_dir": { const b = args.id ? 1.8e11 : 4.1e11, N = args.id ? ["Baldurs Saga", "Night Racer", "pack.zip"] : ["Игры", "Users", "Windows", "video_final.mp4", "Настройки"];

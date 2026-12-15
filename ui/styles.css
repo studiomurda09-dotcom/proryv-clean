@@ -95,7 +95,7 @@ svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-widt
 .hero-main, .hero-side, .tip { position: relative; }
 .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .08em; color: var(--text-2); }
 .big { margin: 6px 0 14px; display: flex; align-items: baseline; gap: 6px; }
-#bigNum, #twNum {
+#bigNum, #twNum, #suNum {
   font: 700 72px/1 var(--display); letter-spacing: -.02em;
   background: linear-gradient(180deg, var(--num-a) 30%, color-mix(in srgb, var(--accent) 45%, var(--num-b)) 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
 }
