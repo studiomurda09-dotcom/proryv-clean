@@ -31,12 +31,17 @@ function toast(text) {
   toast.t = setTimeout(() => t.classList.add("hidden"), 2600);
 }
 
-function ask(title, text, ok = "Да", danger = false, cancel = "Отмена") {
+/** `cancel: ""` — окно с одной кнопкой; `list` — готовые строки под текстом. */
+function ask(title, text, ok = "Да", danger = false, cancel = "Отмена", list = "") {
   return new Promise((resolve) => {
     $("#mTitle").textContent = title;
     $("#mText").textContent = text;
     $("#mOk").textContent = ok;
     $("#mCancel").textContent = cancel;
+    $("#mCancel").classList.toggle("hidden", !cancel);
+    $("#mList").innerHTML = list;
+    $("#mList").classList.toggle("hidden", !list);
+    $("#mList").scrollTop = 0;
     $("#mOk").className = "btn " + (danger ? "danger" : "primary");
     $("#modal").classList.remove("hidden");
     const done = (v) => { $("#modal").classList.add("hidden"); resolve(v); };
@@ -58,6 +63,7 @@ function show(page) {
   document.querySelectorAll(".sidebar a").forEach((a) => a.classList.toggle("active", a.dataset.page === page));
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + page));
   if (page === "quarantine") loadQuarantine();
+  if (page === "history") loadHistory();
   if (page === "space") loadSpace();
   if (page === "protect") renderProtect();
   if (page === "tweaks") loadTweaks();
@@ -99,6 +105,7 @@ setInterval(showTip, 6000);
 /* ---------- Очистка ---------- */
 let cats = [];
 let results = {};
+const STOPPED = "Остановлено";
 let state = "idle"; // idle | scanning | ready | cleaning | done
 const sel = new Set();
 
@@ -153,6 +160,14 @@ function updateTotal() {
   $("#btnMain").disabled = !b;
 }
 
+/** Пока идёт работа, вместо остальных кнопок — «Остановить». */
+function showStop(on) {
+  $("#btnMain").classList.toggle("hidden", on);
+  $("#btnStop").classList.toggle("hidden", !on);
+  $("#btnStop").disabled = false;
+}
+$("#btnStop").onclick = () => { $("#btnStop").disabled = true; invoke("cancel"); };
+
 async function doScan() {
   state = "scanning";
   results = {};
@@ -162,19 +177,33 @@ async function doScan() {
   $("#barSub").textContent = "Смотрим, что можно убрать…";
   $("#btnMain").disabled = true;
   $("#btnRescan").classList.add("hidden");
-  const un = await listen("scan-progress", (e) => {
-    const p = Math.round((e.payload.done / e.payload.total) * 100);
+  showStop(true);
+  const un = await listen("scan-progress", ({ payload: e }) => {
+    const p = Math.round((e.done / e.total) * 100);
     setBig(String(p), "%");
     setBar(p);
-    $("#barSub").textContent = L(`Проверено ${e.payload.done} из ${e.payload.total}`, `Checked ${e.payload.done} of ${e.payload.total}`);
+    $("#barSub").textContent = L(`Проверено ${e.done} из ${e.total}`, `Checked ${e.done} of ${e.total}`) + ` · ${filesWord(e.files)} · ${fmtS(e.bytes)}`;
   });
+  let failed = false;
   try {
     const res = await invoke("scan");
     res.forEach((r) => (results[r.id] = r));
   } catch (err) {
-    toast(L("Ошибка сканирования: ", "Scan error: ") + err);
+    failed = true;
+    if (err !== STOPPED) toast(L("Ошибка сканирования: ", "Scan error: ") + t(String(err)));
   } finally {
     if (un) un();
+    showStop(false);
+  }
+  if (failed) {
+    state = "idle";
+    renderGroups();
+    setBar(0);
+    setBig("0", "ГБ", "ГОТОВО К ПРОВЕРКЕ");
+    $("#barSub").textContent = "Проверка не закончена — ничего не удалено.";
+    $("#btnMain").textContent = "Сканировать";
+    $("#btnMain").disabled = false;
+    return;
   }
   state = "ready";
   renderGroups();
@@ -206,28 +235,32 @@ async function doClean() {
   $("#btnRescan").classList.add("hidden");
   setBig("0", "%", "ОЧИСТКА");
   setBar(0);
-  const un = await listen("clean-progress", (e) => {
-    const p = Math.round((e.payload.done / e.payload.total) * 100);
+  showStop(true);
+  const all = selectedFiles();
+  const un = await listen("clean-progress", ({ payload: e }) => {
+    // Сколько файлов убрать, знаем из сканирования; 100% — только когда закончили все категории.
+    const p = e.done === e.total ? 100 : Math.min(99, Math.floor((e.files / Math.max(1, all)) * 100));
     setBig(String(p), "%");
     setBar(p);
-    const c = cats.find((x) => x.id === e.payload.id);
-    $("#barSub").textContent = c ? t(c.name) + "…" : "";
+    $("#barSub").textContent = L(`${e.files.toLocaleString(LOC)} из ${filesWord(all)}`, `${e.files.toLocaleString(LOC)} of ${filesWord(all)}`) + ` · ${fmtS(e.bytes)}`;
   });
   let rep;
   try {
     rep = await invoke("clean", { ids });
   } catch (err) {
-    toast(L("Ошибка очистки: ", "Cleaning error: ") + err);
+    toast(L("Ошибка очистки: ", "Cleaning error: ") + t(String(err)));
     state = "ready";
-    $("#btnMain").disabled = false;
+    updateTotal();
+    $("#btnRescan").classList.remove("hidden");
     return;
   } finally {
     if (un) un();
+    showStop(false);
   }
   state = "done";
-  setBar(100);
+  if (!rep.stopped) setBar(100);
   const [n, u] = fmt(rep.freed);
-  setBig(n, u, "ОСВОБОЖДЕНО");
+  setBig(n, u, rep.stopped ? "ОСТАНОВЛЕНО · ОСВОБОЖДЕНО" : "ОСВОБОЖДЕНО");
   $("#barSub").textContent =
     filesWord(rep.files) + (rep.failed ? L(` · пропущено ${rep.failed} (заняты программами или нет прав)`, ` · skipped ${rep.failed} (in use or no access)`) : "");
   // Карантин лежит на том же диске: пока он не стёрт, место не освобождается — говорим об этом прямо.
@@ -283,6 +316,25 @@ async function loadQuarantine() {
   }));
 }
 
+/* ---------- История ---------- */
+const HISTORY_KIND = { clean: L("Очистка", "Cleanup"), quarantine: "Карантин стёрт", bin: "Файлы с вкладки «Место» — в Корзину" };
+async function loadHistory() {
+  const h = await invoke("get_history");
+  const [n, u] = fmt(h.total);
+  $("#hiNum").textContent = n;
+  $("#hiUnit").textContent = u;
+  $("#hiSub").textContent = h.last_clean
+    ? L("Последняя очистка: ", "Last cleanup: ") + new Date(h.last_clean).toLocaleDateString(LOC, { dateStyle: "long" })
+    : L("Очисток ещё не было.", "No cleanups yet.");
+  $("#hiList").innerHTML = h.entries.map((e) => {
+    const rest = e.moved ? " · " + (e.kind === "bin" ? L(`${fmtS(e.moved)} в Корзине`, `${fmtS(e.moved)} in the Recycle Bin`) : L(`ещё ${fmtS(e.moved)} в карантине`, `${fmtS(e.moved)} more in quarantine`)) : "";
+    return `<div class="row-item"><div class="ri-text"><div>${HISTORY_KIND[e.kind] || esc(e.kind)}</div>
+      <small data-raw>${new Date(e.at).toLocaleString(LOC, { dateStyle: "long", timeStyle: "short" })} · ${filesWord(e.files)}${rest}</small></div>
+      <span class="ri-size ${e.freed ? "" : "muted"}">${e.freed ? fmtS(e.freed) : "—"}</span></div>`;
+  }).join("") || '<div class="empty">Здесь появятся ваши очистки</div>';
+  if (h.count > h.entries.length) $("#hiList").insertAdjacentHTML("beforeend", `<div class="empty">${L(`Показаны последние ${h.entries.length} из ${h.count}`, `Showing the last ${h.entries.length} of ${h.count}`)}</div>`);
+}
+
 /* ---------- Настройки и внешний вид (как в Proryv) ---------- */
 let settings = null;
 const ACCENTS = ["#ffffff", "#7cc4e4", "#9fb4a3", "#a78bfa", "#f472b6", "#fb923c", "#facc15", "#4ade80", "#60a5fa"];
@@ -324,6 +376,7 @@ function syncControls() {
     if (el.type === "checkbox") el.checked = !!v;
     else el.value = v;
   });
+  $("#remind").value = settings.remind_days;
   applyLook();
 }
 
@@ -353,6 +406,17 @@ document.addEventListener("change", (e) => {
   const v = el.type === "checkbox" ? el.checked : el.type === "range" || "num" in el.dataset ? Number(el.value) : el.value;
   setSetting(el.dataset.setting, v);
 });
+// Напоминание — это ещё и запись в автозагрузке, поэтому сначала она, потом настройка.
+async function setRemind(days) {
+  try {
+    await invoke("remind_set", { days });
+    setSetting("remind_days", days);
+  } catch (e) {
+    toast(t(String(e)));
+    syncControls();
+  }
+}
+$("#remind").onchange = (e) => setRemind(Number(e.target.value));
 document.addEventListener("input", (e) => {
   if (e.target.type === "range" && e.target.dataset.setting) setSetting(e.target.dataset.setting, Number(e.target.value));
 });
@@ -384,6 +448,7 @@ $("#bgFile").onchange = (e) => {
 
 $("#resetAll").onclick = async () => {
   if (!(await ask("Сбросить настройки?", "Тема, цвет, защищённые расширения и папки, параметры очистки вернутся к стандартным.", "Сбросить", true))) return;
+  if (settings.remind_days) await setRemind(0);
   settings = { ...(await invoke("default_settings")), language: settings.language, check_updates: settings.check_updates };
   syncControls();
   renderProtect();
@@ -589,7 +654,7 @@ async function checkUpdate(quiet) {
   }
 }
 async function installUpdate() {
-  if (state === "cleaning") return toast(L("Дождитесь конца очистки", "Wait until cleaning is finished"));
+  if (state === "cleaning" || sp.busy) return toast(L("Дождитесь конца очистки", "Wait until cleaning is finished"));
   const ok = await ask(L(`Обновить до ${update.version}?`, `Update to ${update.version}?`), L("Программа скачает установщик с GitHub, проверит его и перезапустится. Настройки и карантин сохранятся.", "The app will download the installer from GitHub, verify it and restart. Settings and quarantine are kept."), "Обновить", false, "Позже");
   if (!ok) return;
   $("#upBtn").disabled = true;
@@ -641,12 +706,21 @@ function mockInvoke(cmd, args) {
     ["roblox", "Логи Roblox", "Игры и драйверы", true, 9.6e7, 0, "Логи клиента и Studio. Места (.rbxl) и модели не трогаются."],
     ["discord", "Кеш Discord", "Браузеры и мессенджеры", true, 7.7e8, 0, "Кеш картинок и кода. Переписка и настройки не трогаются."],
     ["browsers", "Кеш браузеров", "Браузеры и мессенджеры", true, 1.9e9, 0, "Chrome, Edge, Яндекс, Brave, Opera, Firefox. Пароли, история и вкладки остаются."],
+    ["launcher", "Старые установщики Proryv Launcher", "Система", true, 5.1e7, 0, "Установщики утилит Proryv, которые лаунчер уже скачал и запустил. Сами программы не трогаются, а свежие и открытые файлы пропускаем."],
     ["dev", "Кеши пакетных менеджеров", "Разработка", false, 2.6e9, 0, "npm, pip, Yarn, Gradle, Cargo. Пакеты скачаются заново при следующей сборке."],
   ];
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const emit = (n, payload) => (MOCK_L[n] || []).forEach((f) => f({ payload }));
-  const steps = async (n, ids, ms) => { for (let i = 0; i < ids.length; i++) { await wait(ms); emit(n, { id: ids[i], done: i + 1, total: ids.length, files: 1000 * i, bytes: i, current: "C:\\" }); } };
-  const DEF = { extensions: ["blend", "fbx", "psd", "kra", "rbxl", "aep"], folders: [], quarantine: true, quarantine_days: 7, scan_on_start: false, theme: "dark", accent: "#ffffff", backdrop: "none", bg_image: "", bg_dim: 60, animations: true, language: savedLang, check_updates: "off" };
+  const steps = async (n, count, ms, files = 1000, bytes = 1e9) => {
+    mockInvoke.stop = false;
+    for (let i = 1; i <= count; i++) {
+      await wait(ms);
+      if (mockInvoke.stop) return i / count;
+      emit(n, { done: i, total: count, files: Math.round((files * i) / count), bytes: (bytes * i) / count, current: "C:\\" });
+    }
+    return 1;
+  };
+  const DEF = { extensions: ["blend", "fbx", "psd", "kra", "rbxl", "aep"], folders: [], quarantine: true, quarantine_days: 7, scan_on_start: false, remind_days: 0, theme: "dark", accent: "#ffffff", backdrop: "none", bg_image: "", bg_dim: 60, animations: true, language: savedLang, check_updates: "off" };
   mockInvoke.s ||= structuredClone(DEF);
   if (cmd === "default_settings") return Promise.resolve(structuredClone(DEF));
   if (cmd === "protect_groups") return Promise.resolve([["Blender и 3D", ["blend", "fbx", "obj", "glb"]], ["Roblox", ["rbxl", "rbxlx", "rbxm", "rbxmx"]], ["Видео и монтаж", ["mp4", "mov", "aep"]], ["Музыка и звук", ["mp3", "wav"]]]);
@@ -654,9 +728,17 @@ function mockInvoke(cmd, args) {
     case "get_categories":
       return Promise.resolve(C.map(([id, name, group, on, , , desc]) => ({ id, name, group, default_on: on, available: true, desc })));
     case "scan":
-      return steps("scan-progress", C.map((c) => c[0]), 190).then(() => C.map(([id, , , , bytes, p]) => ({ id, bytes, files: Math.round(bytes / 9e5), protected: p, protected_examples: p ? ["animation_v3.blend", "rig_final.blend1", "autosave.blend"] : [], recent: 0 })));
-    case "clean":
-      return steps("clean-progress", args.ids, 260).then(() => ({ freed: args.ids.reduce((s, id) => s + C.find((c) => c[0] === id)[4], 0), files: 8120, failed: 0, quarantined: 2.1e9 }));
+      return steps("scan-progress", C.length, 190, 16800, 1.5e10).then((k) => (k < 1 ? Promise.reject(STOPPED) : C.map(([id, , , , bytes, p]) => ({ id, bytes, files: Math.round(bytes / 9e5), protected: p, protected_examples: p ? ["animation_v3.blend", "rig_final.blend1", "autosave.blend"] : [], recent: 0 }))));
+    case "clean": {
+      const bytes = args.ids.reduce((s, id) => s + C.find((c) => c[0] === id)[4], 0), files = Math.round(bytes / 9e5);
+      return steps("clean-progress", 20, 120, files, bytes).then((k) => ({ freed: bytes * k, files: Math.round(files * k), failed: 0, quarantined: 2.1e9 * k, stopped: k < 1 }));
+    }
+    case "cancel": case "space_cancel": mockInvoke.stop = true; return Promise.resolve();
+    case "remind_set": return Promise.resolve();
+    case "get_history": { const at = (d) => Date.now() - d * 864e5;
+      return Promise.resolve({ total: 3.94e10, last_clean: at(3), count: 4, entries: [
+        { at: at(1), kind: "bin", freed: 0, moved: 6.2e9, files: 3 }, { at: at(3), kind: "clean", freed: 7.6e9, moved: 2.1e9, files: 8120 },
+        { at: at(12), kind: "quarantine", freed: 3.1e9, moved: 0, files: 2210 }, { at: at(40), kind: "clean", freed: 2.87e10, moved: 0, files: 21043 }] }); }
     case "is_admin": return Promise.resolve(true);
     case "quarantine_purge_all": return Promise.resolve(2.1e9);
     case "get_settings": return Promise.resolve(structuredClone(mockInvoke.s));
@@ -682,15 +764,35 @@ function mockInvoke(cmd, args) {
       { id: "folder:Заметки.lnk", name: "Заметки", source: "folder", command: "C:\\Users\\Иван\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Заметки.lnk", state: "on", missing: false },
     ]));
     case "startup_set": { const it = mockInvoke.su.find((s) => s.id === args.id); if (it.state === "unknown") return Promise.reject("Windows хранит состояние этой записи в незнакомом виде — не трогаем"); it.state = args.on ? "on" : "off"; return Promise.resolve(structuredClone(mockInvoke.su)); }
-    case "update_check": return Promise.resolve({ version: "0.5.0", notes: "", size: 6.6e6 });
-    case "space_drives": return Promise.resolve([{ root: "C:\\", label: "Система", total: 5e11, free: 9e10 }, { root: "D:\\", label: "Игры", total: 1e12, free: 3.1e11 }]);
-    case "space_scan": return steps("space-progress", ["a", "b", "c"], 300).then(() => ({ root: args.root, bytes: 4.1e11, files: 812345, denied: 12, kinds: [["game", 1.6e11], ["video", 9e10], ["app", 6e10], ["archive", 4e10], ["project", 3e10], ["other", 2e10], ["image", 1e10]].map(([kind, bytes]) => ({ kind, bytes, files: 1000 })) }));
+    case "update_check": return Promise.resolve({ version: "0.7.0", notes: "", size: 6.6e6 });
+    case "space_drives": return Promise.resolve([{ root: "C:\\", label: L("Система", "System"), total: 5e11, free: 9e10 }, { root: "D:\\", label: L("Игры", "Games"), total: 1e12, free: 3.1e11 }]);
+    case "space_scan": return steps("space-progress", 3, 300).then(() => ({ root: args.root, bytes: 4.1e11, files: 812345, denied: 12, kinds: [["game", 1.6e11], ["video", 9e10], ["app", 6e10], ["archive", 4e10], ["project", 3e10], ["other", 2e10], ["image", 1e10]].map(([kind, bytes]) => ({ kind, bytes, files: 1000 })) }));
     case "space_dir": { const b = args.id ? 1.8e11 : 4.1e11, N = args.id ? ["Baldurs Saga", "Night Racer", "pack.zip"] : ["Игры", "Users", "Windows", "video_final.mp4", "Настройки"];
       return Promise.resolve({ id: args.id, path: args.id ? "C:\\Игры" : "C:\\", bytes: b, crumbs: args.id ? [[0, "C:\\"], [args.id, "Игры"]] : [[0, "C:\\"]], rest: args.id ? 0 : 41, rest_bytes: 8e8,
         items: N.map((name, i) => ({ id: args.id * 10 + i + 1, name, dir: !/\.\w+$/.test(name), denied: name === "Настройки", bytes: b * [0.44, 0.28, 0.15, 0.08, 0][i], files: 1000 >> i, mtime: 1.79e9, kind: /mp4$/.test(name) ? "video" : /zip$/.test(name) ? "archive" : "" })) }); }
     case "space_map": { const K = Object.keys(KIND), out = []; for (let i = 0; i < 60; i++) out.push({ id: i + 1, x: (i % 12) * args.w / 12, y: Math.floor(i / 12) * args.h / 5, w: args.w / 12, h: args.h / 5, name: "file" + i, bytes: 1e9, dir: false, kind: K[i % K.length] }); return Promise.resolve(out); }
-    case "space_files": return Promise.resolve({ total: 3, bytes: 9e9, rows: [1, 2, 3].map((i) => ({ path: `C:\\Игры\\movie${i}.mp4`, item: { id: i, name: `movie${i}.mp4`, kind: "video", bytes: 3e9, mtime: 1.7e9 } })) });
-    case "space_dups": return Promise.resolve({ wasted: 3e9, groups: 1, skipped: 2, list: [{ bytes: 3e9, files: [1, 2].map((i) => ({ path: `C:\\Видео\\movie${i}.mp4`, item: { id: i, name: `movie${i}.mp4`, kind: "video", bytes: 3e9, mtime: 1.7e9 } })) }] });
+    case "space_files": case "space_dups": case "space_locks": case "space_remove": {
+      const EN_PATH = { "Иван": "Ivan", "Игры": "Games", "Проекты": "Projects", "Ролик": "Clip", "Записи": "Records", "архив": "archive", "Образы": "Images", "Видео": "Videos", "Монтаж": "Editing" };
+      const row = (id, ru, bytes, kind, lock = "") => { const path = L(ru, ru.replace(/[А-яё]+/g, (w) => EN_PATH[w])); return { path, lock, item: { id, name: path.split("\\").pop(), kind, bytes, mtime: 1.7e9 + (id % 100) * 4e6 } }; };
+      const F = (mockInvoke.files ||= [
+        row(101, "C:\\Users\\Иван\\Downloads\\ubuntu-24.04-desktop.iso", 6.1e9, "disk"), row(102, "D:\\Игры\\old-mod-pack.zip", 4.4e9, "archive"),
+        row(103, "D:\\Проекты\\Ролик\\scene_final.blend", 3.2e9, "project", "protected"), row(104, "C:\\Program Files\\Night Racer\\data01.pak", 2.9e9, "game", "system"),
+        row(105, "C:\\Users\\Иван\\AppData\\Local\\Models\\cache.bin", 2.2e9, "other"), row(106, "D:\\Записи\\OneDrive\\архив.7z", 1.5e9, "archive", "cloud")]);
+      const G = (mockInvoke.groups ||= [
+        [row(201, "D:\\Образы\\win11.iso", 5.8e9, "disk"), row(202, "C:\\Users\\Иван\\Downloads\\win11.iso", 5.8e9, "disk"), row(203, "C:\\Users\\Иван\\Downloads\\win11 (1).iso", 5.8e9, "disk")],
+        [row(204, "D:\\Видео\\clip.mp4", 9e8, "video", "protected"), row(205, "D:\\Монтаж\\clip.mp4.bak", 9e8, "other")]]);
+      if (cmd === "space_files") return Promise.resolve({ total: F.length, bytes: F.reduce((s, f) => s + f.item.bytes, 0), rows: structuredClone(F) });
+      if (cmd === "space_dups") return steps("space-progress", 3, 250).then((k) => (k < 1 ? Promise.reject(STOPPED) : { wasted: G.reduce((s, g) => s + g[0].item.bytes * (g.length - 1), 0), groups: G.length, skipped: 2, list: G.map((g) => ({ bytes: g[0].item.bytes, files: structuredClone(g) })) }));
+      const all = [...F, ...G.flat()], find = (id) => all.find((r) => r.item.id === id);
+      if (cmd === "space_locks") return Promise.resolve(args.ids.map((id) => find(id)?.lock ?? ""));
+      return steps("space-progress", 4, 200, args.ids.length).then(() => {
+        const failed = args.ids.filter((id) => id === 105 || id === 101 && args.ids.length > 2).map((id) => [find(id).path, id === 105 ? "Занят другой программой или нет прав" : "Не помещается в Корзину: очистите её или увеличьте размер в её свойствах"]);
+        const gone = args.ids.filter((id) => !failed.some(([p]) => p === find(id).path)), bytes = gone.reduce((s, id) => s + find(id).item.bytes, 0);
+        mockInvoke.files = F.filter((r) => !gone.includes(r.item.id));
+        mockInvoke.groups = G.map((g) => g.filter((r) => !gone.includes(r.item.id))).filter((g) => g.length > 1);
+        return { files: gone.length, bytes, stopped: false, gone, failed, summary: { root: "C:\\", bytes: 4e11, files: 812340, denied: 12, kinds: [{ kind: "game", bytes: 1.6e11, files: 1000 }] } };
+      });
+    }
     default: return Promise.resolve([0, 0]);
   }
 }

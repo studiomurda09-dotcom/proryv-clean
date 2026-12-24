@@ -2,6 +2,8 @@
 //! Установщик Proryv Clean в стиле линейки Proryv.
 //! Ставит программу для текущего пользователя — без прав администратора.
 
+mod remind;
+
 use serde::Serialize;
 use std::{
     env, fs,
@@ -228,6 +230,10 @@ async fn uninstall(app: AppHandle, wipe_data: bool) -> Result<(), String> {
 
         emit(&app, 3, 90, "Убираем запись из «Установленных приложений»");
         let _ = hidden("reg").args(["delete", REG_KEY, "/f"]).status();
+        // Напоминание об очистке, если его включали.
+        for key in [r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"] {
+            let _ = hidden("reg").args(["delete", key, "/v", "ProryvCleanReminder", "/f"]).status();
+        }
         sleep(Duration::from_millis(300));
         emit(&app, 4, 100, "Готово");
         Ok(())
@@ -255,6 +261,12 @@ fn finish(app: AppHandle, launch: bool) {
 }
 
 fn main() {
+    if env::args().any(|a| a == "--remind") {
+        if let Ok(me) = env::current_exe() {
+            remind::run(&me.with_file_name(EXE_NAME));
+        }
+        return;
+    }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![info, install, uninstall, finish])
         .run(tauri::generate_context!())

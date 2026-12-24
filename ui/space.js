@@ -1,5 +1,5 @@
 "use strict";
-/* ---------- Вкладка «Место»: только просмотр, ничего не удаляет ---------- */
+/* ---------- Вкладка «Место»: просмотр и удаление выбранного в Корзину ---------- */
 
 const KIND = {
   video: ["Видео", "#5b8def"], game: ["Данные игр", "#8f6fe8"], project: ["Проекты и 3D", "#e0719e"], archive: ["Архивы", "#d9923b"],
@@ -12,7 +12,7 @@ const ICON_CARET = '<svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/><
 const ICON_OPEN = '<svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>';
 const ICON_COPY = '<svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V4h12"/></svg>';
 
-const sp = { drives: [], sum: null, busy: false, view: "tree", dirs: new Map(), open: new Set(), sel: 0, zoom: 0, tiles: [], paths: new Map() };
+const sp = { drives: [], sum: null, busy: false, view: "tree", dirs: new Map(), open: new Set(), sel: 0, zoom: 0, tiles: [], paths: new Map(), pick: { files: new Map(), dups: new Map() } };
 const spDate = (s) => (s ? new Date(s * 1000).toLocaleDateString(LOC) : "");
 const kindName = (k) => `<span class="kd" style="background:${KIND[k][1]}"></span><span>${t(KIND[k][0])}</span>`;
 const spFail = (e) => toast(t(String(e)));
@@ -20,7 +20,10 @@ const spFail = (e) => toast(t(String(e)));
 async function loadSpace() {
   if (!sp.drives.length) sp.drives = await invoke("space_drives");
   renderDrives();
-  if (sp.sum) renderSpace();
+  if (!sp.sum || sp.busy) return;
+  // Пока были на других вкладках, могли поменять защиту.
+  if (sp.dups) await refreshLocks();
+  setView(sp.view);
 }
 
 function renderDrives() {
@@ -75,6 +78,7 @@ async function scanDrive(root) {
   sp.sum = null;
   sp.dirs.clear(); sp.open.clear(); sp.paths.clear();
   sp.sel = sp.zoom = 0; sp.dups = null;
+  sp.pick.files.clear(); sp.pick.dups.clear();
   const sum = await spRun(L("Смотрим диск ", "Scanning drive ") + root.slice(0, 2), "space_scan", { root });
   if (!sum) return;
   sp.sum = sum;
@@ -246,12 +250,107 @@ let spResize;
 addEventListener("resize", () => { clearTimeout(spResize); spResize = setTimeout(() => sp.view === "tree" && drawMap(), 150); });
 
 /* ---------- Большие файлы ---------- */
-function fileRows(rows) {
+const LOCKS = {
+  protected: ["защищён", "Файл защищён настройками на вкладке «Защита»"],
+  system: ["системный", "Системные файлы и папки программ не удаляем"],
+  cloud: ["в облаке", "Файл в облаке: удалился бы и оттуда"],
+};
+function fileRows(rows, view) {
   rows.forEach((r) => sp.paths.set(r.item.id, r.path));
-  return rows.map((r) => `<div class="tr file"><span class="c-name"><i class="ft" style="color:${KIND[r.item.kind][1]}">${ICON_FILE}</i>
-    <span class="two"><span class="nm">${esc(r.item.name)}</span><small>${esc(r.path.slice(0, -r.item.name.length))}</small></span>${spActions(r.item.id, false)}</span>
-    <span class="c-size">${fmtS(r.item.bytes)}</span><span class="c-date">${spDate(r.item.mtime)}</span></div>`).join("");
+  return rows.map((r) => {
+    const id = r.item.id, on = sp.pick[view].has(id), lock = LOCKS[r.lock];
+    return `<label class="tr file ${on ? "picked" : ""}">${lock ? `<span class="nocheck" title="${t(lock[1])}">${ICON.shield}</span>`
+      : `<input type="checkbox" data-pick="${id}" ${on ? "checked" : ""}><span class="check">${ICON.check}</span>`}
+    <span class="c-name"><i class="ft" style="color:${KIND[r.item.kind][1]}">${ICON_FILE}</i>
+    <span class="two"><span class="nm">${esc(r.item.name)}</span><small>${esc(r.path.slice(0, -r.item.name.length))}</small></span>
+    ${lock ? `<span class="badge rec" title="${t(lock[1])}">${t(lock[0])}</span>` : ""}${spActions(id, false)}</span>
+    <span class="c-size">${fmtS(r.item.bytes)}</span><span class="c-date">${spDate(r.item.mtime)}</span></label>`;
+  }).join("");
 }
+
+/** Выбор живёт, только пока файл виден и не под замком. */
+function syncPick(view, rows) {
+  const pick = sp.pick[view], ok = new Map(rows.filter((r) => !r.lock).map((r) => [r.item.id, r]));
+  for (const id of [...pick.keys()]) if (!ok.has(id)) pick.delete(id);
+  sp.rows = { ...sp.rows, [view]: ok };
+}
+function renderPick(view) {
+  const rows = [...sp.pick[view].values()], bar = $("#spBar-" + view);
+  bar.classList.toggle("hidden", !rows.length);
+  bar.querySelector("b").textContent = L("Выбрано: ", "Selected: ") + `${filesWord(rows.length)} · ${fmtS(rows.reduce((s, r) => s + r.item.bytes, 0))}`;
+  bar.querySelector("small").textContent = "Файлы уйдут в Корзину Windows, оттуда их можно вернуть.";
+}
+for (const view of ["files", "dups"]) {
+  const box = view === "files" ? "#spFiles" : "#spDups";
+  $(box).addEventListener("change", (e) => {
+    const id = Number(e.target.dataset.pick), pick = sp.pick[view];
+    if (!e.target.checked) pick.delete(id);
+    else {
+      const g = view === "dups" && sp.dups.list.find((g) => g.files.some((f) => f.item.id === id));
+      if (g && g.files.every((f) => f.item.id === id || pick.has(f.item.id))) {
+        e.target.checked = false;
+        return toast(t("Хотя бы одна копия должна остаться"));
+      }
+      pick.set(id, sp.rows[view].get(id));
+    }
+    e.target.closest(".tr").classList.toggle("picked", e.target.checked);
+    renderPick(view);
+  });
+  const bar = $("#spBar-" + view);
+  bar.querySelector("[data-unpick]").onclick = () => { sp.pick[view].clear(); view === "files" ? loadFiles() : renderDups(); };
+  bar.querySelector("[data-remove]").onclick = () => removePicked(view);
+}
+
+async function removePicked(view) {
+  const rows = [...sp.pick[view].values()], n = rows.length;
+  const line = (path, note, cls = "") => `<div><span>${esc(path)}</span><em class="${cls}">${esc(note)}</em></div>`;
+  const inApps = rows.filter((r) => /\\AppData\\/i.test(r.path)).length;
+  const ok = await ask(
+    L(`Отправить в Корзину ${filesWord(n)}?`, `Move ${filesWord(n)} to the Recycle Bin?`),
+    L(`Всего ${fmtS(rows.reduce((s, r) => s + r.item.bytes, 0))}. Из Корзины файлы можно вернуть, а место освободится, когда вы её очистите.`, `${fmtS(rows.reduce((s, r) => s + r.item.bytes, 0))} in total. You can restore files from the Recycle Bin; space is freed once you empty it.`)
+      + (view === "dups" ? L("\nВ каждой группе останется хотя бы одна копия.", "\nAt least one copy stays in every group.") : "")
+      + (inApps ? L(`\nВнимание: ${filesWord(inApps)} из AppData — ими могут пользоваться программы.`, `\nNote: ${filesWord(inApps)} from AppData — programs may be using them.`) : ""),
+    "В Корзину", true, "Отмена", rows.map((r) => line(r.path, fmtS(r.item.bytes))).join(""));
+  if (!ok) return;
+  const r = await spRun(L("Переносим в Корзину", "Moving to the Recycle Bin"), "space_remove", { ids: rows.map((r) => r.item.id), copies: view === "dups" });
+  if (!r) return setView(view);
+  await forgetFiles(r);
+  setView(view);
+  const done = r.files ? L(`В Корзине: ${filesWord(r.files)} · ${fmtS(r.bytes)}`, `In the Recycle Bin: ${filesWord(r.files)} · ${fmtS(r.bytes)}`) : "";
+  if (!r.failed.length) return toast((r.stopped ? L("Остановлено. ", "Stopped. ") : "") + done);
+  ask(L(`Осталось на месте: ${filesWord(r.failed.length)}`, `Left in place: ${filesWord(r.failed.length)}`),
+    (done ? done + ".\n" : "") + t("Эти файлы не удалены:"), "Понятно", false, "", r.failed.map(([p, why]) => line(p, t(why), "why")).join(""));
+}
+
+/** Удалённого больше нет ни в дереве, ни в списках; номера остальных файлов прежние. */
+async function forgetFiles(r) {
+  const gone = new Set(r.gone);
+  sp.sum = r.summary;
+  for (const p of Object.values(sp.pick)) gone.forEach((id) => p.delete(id));
+  if (gone.has(sp.sel)) sp.sel = 0;
+  if (sp.dups) {
+    for (const g of sp.dups.list) {
+      const left = g.files.filter((f) => !gone.has(f.item.id));
+      sp.dups.wasted -= g.bytes * (Math.max(1, g.files.length) - Math.max(1, left.length));
+      if (g.files.length > 1 && left.length < 2) sp.dups.groups--;
+      g.files = left;
+    }
+    sp.dups.list = sp.dups.list.filter((g) => g.files.length > 1);
+  }
+  const open = [...sp.open];
+  sp.dirs.clear(); sp.open.clear();
+  try { for (const id of open) await openDir(id); } catch (e) { spFail(e); }
+  if (!sp.dirs.has(sp.zoom)) sp.zoom = 0;
+}
+
+async function refreshLocks() {
+  const rows = sp.dups.list.flatMap((g) => g.files);
+  try {
+    const locks = await invoke("space_locks", { ids: rows.map((r) => r.item.id) });
+    rows.forEach((r, i) => (r.lock = locks[i]));
+  } catch (e) { spFail(e); }
+}
+
 let spReq = 0;
 async function loadFiles() {
   const n = ++spReq;
@@ -261,7 +360,9 @@ async function loadFiles() {
   if (n !== spReq) return; // пришёл ответ на старый запрос
   $("#spFilesSum").textContent = `${filesWord(r.total)} · ${fmtS(r.bytes)}`
     + (r.total > r.rows.length ? L(` · показаны ${r.rows.length} самых больших`, ` · showing the ${r.rows.length} largest`) : "");
-  $("#spFiles").innerHTML = fileRows(r.rows) || `<div class="empty">${t("Ничего не нашлось")}</div>`;
+  syncPick("files", r.rows);
+  renderPick("files");
+  $("#spFiles").innerHTML = fileRows(r.rows, "files") || `<div class="empty">${t("Ничего не нашлось")}</div>`;
 }
 $("#spKind").innerHTML = `<option value="">${t("Все типы")}</option>` + Object.entries(KIND).map(([k, v]) => `<option value="${k}">${t(v[0])}</option>`).join("");
 for (const id of ["#spMin", "#spOld", "#spKind"]) $(id).onchange = loadFiles;
@@ -271,14 +372,27 @@ $("#spQuery").oninput = () => { clearTimeout(spTyping); spTyping = setTimeout(lo
 /* ---------- Дубликаты ---------- */
 $("#spDupGo").onclick = async () => {
   const r = await spRun(L("Сравниваем файлы", "Comparing files"), "space_dups", { minBytes: Number($("#spDupMin").value) });
-  if (r) sp.dups = r;
+  if (r) { sp.dups = r; sp.pick.dups.clear(); }
   setView("dups");
+};
+/** Во всех группах оставить по одной копии: под замком, а если таких нет — самую старую. */
+$("#spDupPick").onclick = () => {
+  sp.pick.dups.clear();
+  for (const g of sp.dups.list) {
+    const free = g.files.filter((f) => !f.lock).sort((a, b) => a.item.mtime - b.item.mtime || a.path.length - b.path.length);
+    if (free.length === g.files.length) free.shift();
+    free.forEach((f) => sp.pick.dups.set(f.item.id, f));
+  }
+  renderDups();
 };
 function renderDups() {
   const d = sp.dups;
+  syncPick("dups", d ? d.list.flatMap((g) => g.files) : []);
+  renderPick("dups");
+  $("#spDupPick").classList.toggle("hidden", !sp.rows.dups.size);
   $("#spDupSum").textContent = !d ? ""
     : (d.groups ? L(`Лишние копии занимают ${fmtS(d.wasted)} · групп: ${d.groups}`, `Extra copies take ${fmtS(d.wasted)} · groups: ${d.groups}`) : L("Одинаковых файлов не нашлось", "No identical files found"))
       + (d.skipped ? L(` · не прочитано: ${d.skipped}`, ` · unreadable: ${d.skipped}`) : "")
       + (d.groups > d.list.length ? L(` · показаны ${d.list.length}`, ` · showing ${d.list.length}`) : "");
-  $("#spDups").innerHTML = !d ? "" : d.list.map((g) => `<div class="dup-head">${fmtS(g.bytes)} × ${g.files.length}<em>${L("лишнее", "extra")}: ${fmtS(g.bytes * (g.files.length - 1))}</em></div>${fileRows(g.files)}`).join("");
+  $("#spDups").innerHTML = !d ? "" : d.list.map((g) => `<div class="dup-head">${fmtS(g.bytes)} × ${g.files.length}<em>${L("лишнее", "extra")}: ${fmtS(g.bytes * (g.files.length - 1))}</em></div>${fileRows(g.files, "dups")}`).join("");
 }

@@ -2,7 +2,14 @@
 //! никаких «поищем мусор по всему диску».
 
 use serde::Serialize;
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+use winreg::{
+    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
+    RegKey,
+};
 
 pub struct Category {
     pub id: &'static str,
@@ -15,6 +22,8 @@ pub struct Category {
     /// Через карантин (если он включён). Кеши, которые программы сами скачают заново, удаляются сразу:
     /// карантин на том же диске места не освобождает.
     pub quarantine: bool,
+    /// Если задано — берём только эти файлы и только если их сейчас никто не держит.
+    pub only: Option<fn(&Path) -> bool>,
     pub paths: Vec<PathBuf>,
 }
 
@@ -36,7 +45,7 @@ impl Category {
         let mut out: Vec<PathBuf> = Vec::new();
         // Бывают и отдельные файлы (MEMORY.DMP).
         for p in &self.paths {
-            if p.exists() && !out.iter().any(|o| o == p) {
+            if p.exists() && !out.iter().any(|o| same_path(o, p)) {
                 out.push(p.clone());
             }
         }
@@ -53,6 +62,11 @@ impl Category {
             available: self.id == RECYCLE || !self.existing_paths().is_empty(),
         }
     }
+}
+
+/// Windows не различает регистр: `c:\steam` и `C:\Steam` — одна папка, и считать её надо один раз.
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
 fn ev(key: &str) -> Option<PathBuf> {
@@ -108,6 +122,45 @@ fn firefox() -> Vec<PathBuf> {
     out
 }
 
+/// Папка Steam из реестра. Верим ей, только если там лежит сам steam.exe:
+/// внутри чистится папка logs, и ошибочный путь вроде `C:\` задел бы чужие логи.
+fn steam_dir() -> Option<PathBuf> {
+    let read = |hive, key: &str, name: &str| RegKey::predef(hive).open_subkey(key).and_then(|k| k.get_value::<String, _>(name)).ok();
+    let known = [
+        read(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+        read(HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+        read(HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+    ];
+    pick_steam(known.into_iter().flatten()).or_else(|| ev("ProgramFiles(x86)").map(|p| p.join("Steam")))
+}
+
+/// В реестре путь бывает со слешами Unix: `c:/program files (x86)/steam`.
+fn pick_steam(known: impl Iterator<Item = String>) -> Option<PathBuf> {
+    known.map(|p| PathBuf::from(p.replace('/', "\\"))).find(|p| p.is_absolute() && p.join("steam.exe").is_file())
+}
+
+/// Кеш каждого аккаунта Telegram: `user_data`, `user_data#2`, `user_data#3` …
+/// Остальное в tdata — ключи и сама переписка, их не трогаем.
+fn telegram_caches(tdata: Option<PathBuf>) -> Vec<PathBuf> {
+    let Some(rd) = tdata.and_then(|d| fs::read_dir(d).ok()) else { return Vec::new() };
+    rd.flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let Some(rest) = name.to_str().and_then(|n| n.strip_prefix("user_data")) else { return false };
+            let account = rest.is_empty() || rest.strip_prefix('#').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            account && e.file_type().is_ok_and(|t| t.is_dir())
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Установщики, которые скачал Proryv Launcher: `ProryvClean-Setup-0.5.0.exe`, `Proryv_0.4.6_x64-setup.exe`.
+pub fn is_launcher_installer(path: &Path) -> bool {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let here = path.parent().and_then(Path::file_name).is_some_and(|d| d.eq_ignore_ascii_case("downloads"));
+    here && name.starts_with("proryv") && name.contains("setup") && name.ends_with(".exe")
+}
+
 /// Все библиотеки Steam: основная и перечисленные в libraryfolders.vdf ("path"  "D:\SteamLibrary").
 fn steam_libraries(steam: Option<&PathBuf>) -> Vec<PathBuf> {
     let Some(steam) = steam else { return Vec::new() };
@@ -118,7 +171,7 @@ fn steam_libraries(steam: Option<&PathBuf>) -> Vec<PathBuf> {
             // ["\t\t", "path", "\t\t", "D:\\\\SteamLibrary", ""]
             if parts.len() >= 4 && parts[1] == "path" {
                 let p = PathBuf::from(parts[3].replace("\\\\", "\\"));
-                if !out.contains(&p) {
+                if !out.iter().any(|o| same_path(o, &p)) {
                     out.push(p);
                 }
             }
@@ -137,7 +190,7 @@ pub fn all() -> Vec<Category> {
     let roaming = ev("APPDATA");
     let home = ev("USERPROFILE");
     let progdata = ev("ProgramData");
-    let steam = ev("ProgramFiles(x86)").map(|p| p.join("Steam"));
+    let steam = steam_dir();
     let windir = ev("SystemRoot");
     let sd = sys_drive();
 
@@ -191,7 +244,8 @@ pub fn all() -> Vec<Category> {
     }
 
     let mut apps = under(local.clone(), &["Spotify\\Data", "EpicGamesLauncher\\Saved\\webcache", "EpicGamesLauncher\\Saved\\webcache_4147"]);
-    apps.extend(under(roaming.clone(), &["Telegram Desktop\\tdata\\user_data", "Battle.net\\Cache"]));
+    apps.extend(under(roaming.clone(), &["Battle.net\\Cache"]));
+    apps.extend(telegram_caches(roaming.clone().map(|r| r.join("Telegram Desktop\\tdata"))));
 
     let mut discord = Vec::new();
     for app in ["discord", "discordptb", "discordcanary"] {
@@ -222,6 +276,7 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 24,
             quarantine: true,
+            only: None,
             paths: temp,
         },
         Category {
@@ -232,6 +287,7 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 24,
             quarantine: false,
+            only: None,
             paths: winupdate,
         },
         Category {
@@ -242,6 +298,7 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 72,
             quarantine: false,
+            only: None,
             paths: upgrade,
         },
         Category {
@@ -252,6 +309,7 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 1,
             quarantine: false,
+            only: None,
             paths: crash,
         },
         Category {
@@ -262,7 +320,19 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 72,
             quarantine: false,
+            only: None,
             paths: winlogs,
+        },
+        Category {
+            id: "launcher",
+            name: "Старые установщики Proryv Launcher",
+            group: "Система",
+            desc: "Установщики утилит Proryv, которые лаунчер уже скачал и запустил. Сами программы не трогаются, а свежие и открытые файлы пропускаем.",
+            default_on: true,
+            min_age_hours: 24,
+            quarantine: false,
+            only: Some(is_launcher_installer),
+            paths: under(local.clone(), &["dev.proryv.launcher\\downloads"]),
         },
         Category {
             id: RECYCLE,
@@ -272,6 +342,7 @@ pub fn all() -> Vec<Category> {
             default_on: false,
             min_age_hours: 0,
             quarantine: false,
+            only: None,
             paths: Vec::new(),
         },
         Category {
@@ -282,6 +353,7 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 24,
             quarantine: true,
+            only: None,
             paths: vec![sd.join("NVIDIA"), sd.join("AMD")],
         },
         Category {
@@ -292,6 +364,7 @@ pub fn all() -> Vec<Category> {
             default_on: false,
             min_age_hours: 1,
             quarantine: false,
+            only: None,
             paths: shaders,
         },
         Category {
@@ -302,6 +375,7 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 1,
             quarantine: false,
+            only: None,
             paths: under(steam, &["logs", "dumps", "appcache\\httpcache"]),
         },
         Category {
@@ -312,6 +386,7 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 1,
             quarantine: false,
+            only: None,
             paths: under(local.clone(), &["Roblox\\logs"]),
         },
         Category {
@@ -322,6 +397,7 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 1,
             quarantine: false,
+            only: None,
             paths: discord,
         },
         Category {
@@ -332,6 +408,7 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 1,
             quarantine: false,
+            only: None,
             paths: browsers,
         },
         Category {
@@ -342,6 +419,7 @@ pub fn all() -> Vec<Category> {
             default_on: true,
             min_age_hours: 1,
             quarantine: false,
+            only: None,
             paths: apps,
         },
         Category {
@@ -352,7 +430,65 @@ pub fn all() -> Vec<Category> {
             default_on: false,
             min_age_hours: 24,
             quarantine: false,
+            only: None,
             paths: dev,
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = env::temp_dir().join(format!("pc-cat-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn steam_comes_from_registry_only_with_steam_exe() {
+        let d = temp("steam");
+        let unix = d.to_string_lossy().replace('\\', "/").to_lowercase();
+        assert_eq!(pick_steam([unix.clone()].into_iter()), None, "без steam.exe пути не верим");
+        fs::write(d.join("steam.exe"), b"x").unwrap();
+        let got = pick_steam([String::new(), "steam".into(), "C:/".into(), unix].into_iter()).unwrap();
+        assert!(same_path(&got, &d));
+
+        // Библиотека с тем же путём в другом регистре не считается второй раз.
+        fs::create_dir_all(d.join("steamapps")).unwrap();
+        let vdf = format!("\"path\"\t\t\"{}\"\n\"path\"\t\t\"D:\\\\Lib\"\n", d.to_string_lossy().to_uppercase().replace('\\', "\\\\"));
+        fs::write(d.join("steamapps\\libraryfolders.vdf"), vdf).unwrap();
+        assert_eq!(steam_libraries(Some(&got)), [got.clone(), PathBuf::from("D:\\Lib")]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn telegram_takes_every_account_and_nothing_else() {
+        let d = temp("telegram");
+        for n in ["user_data", "user_data#2", "user_data#13", "user_data#", "user_data#x", "user_data_old", "D877F783D5D3EF8C", "temp"] {
+            fs::create_dir_all(d.join(n)).unwrap();
+        }
+        fs::write(d.join("user_data#4"), b"x").unwrap();
+        let mut got: Vec<_> = telegram_caches(Some(d.clone())).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        got.sort();
+        assert_eq!(got, ["user_data", "user_data#13", "user_data#2"]);
+        assert!(telegram_caches(None).is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn launcher_installer_names() {
+        for (p, ok) in [
+            (r"C:\x\downloads\ProryvClean-Setup-0.5.0.exe", true),
+            (r"C:\x\downloads\Proryv_0.4.6_x64-setup.exe", true),
+            (r"C:\x\downloads\ProryvClean-Setup-0.5.0.exe.part", false),
+            (r"C:\x\downloads\setup.exe", false),
+            (r"C:\x\downloads\sub\ProryvClean-Setup-0.5.0.exe", false),
+            (r"C:\x\catalog.json", false),
+        ] {
+            assert_eq!(is_launcher_installer(Path::new(p)), ok, "{p}");
+        }
+    }
 }

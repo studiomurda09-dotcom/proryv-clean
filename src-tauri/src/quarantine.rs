@@ -164,13 +164,36 @@ fn restore_in(dir: &Path, id: u64) -> Result<(usize, usize), String> {
     Ok((ok, failed))
 }
 
-pub fn purge(id: u64) -> Result<(), String> {
-    let s = Saved::load(&sessions_dir(), id).ok_or("Сессия не найдена")?;
+/// Возвращает, сколько файлов и байт стёрто на самом деле.
+fn purge_in(dir: &Path, id: u64) -> Result<(u64, u64), String> {
+    let s = Saved::load(dir, id).ok_or("Сессия не найдена")?;
+    let (mut files, mut bytes) = (0, 0);
     for e in &s.entries {
-        let _ = force_remove(&e.stored);
+        if force_remove(&e.stored).is_ok() {
+            files += 1;
+            bytes += e.size;
+        }
     }
-    s.forget(&sessions_dir());
+    s.forget(dir);
+    Ok((files, bytes))
+}
+
+pub fn purge(id: u64) -> Result<(), String> {
+    purge_all_of(vec![id])?;
     Ok(())
+}
+
+/// Стирает несколько очисток и пишет это в историю одной строкой.
+fn purge_all_of(ids: Vec<u64>) -> Result<u64, String> {
+    let (mut files, mut bytes, mut err) = (0, 0, None);
+    for id in ids {
+        match purge_in(&sessions_dir(), id) {
+            Ok((f, b)) => (files, bytes) = (files + f, bytes + b),
+            Err(e) => err = Some(e),
+        }
+    }
+    crate::history::add("quarantine", bytes, 0, files);
+    err.map_or(Ok(bytes), Err)
 }
 
 /// Все сессии с диска, в том числе опустевшие: `list()` их не показывает, но журналы надо убирать.
@@ -188,17 +211,13 @@ fn all_ids() -> Vec<u64> {
 
 pub fn purge_older_than_days(days: u64) {
     let limit = now_ms().saturating_sub(days * 24 * 3600 * 1000);
-    for id in all_ids().into_iter().filter(|&id| id < limit) {
-        let _ = purge(id);
-    }
+    let _ = purge_all_of(all_ids().into_iter().filter(|&id| id < limit).collect());
 }
 
 /// «Освободить сейчас»: стереть весь карантин. Возвращает освобождённые байты.
 pub fn purge_all() -> u64 {
     let freed = list().iter().map(|s| s.bytes).sum();
-    for id in all_ids() {
-        let _ = purge(id);
-    }
+    let _ = purge_all_of(all_ids());
     freed
 }
 
@@ -235,6 +254,20 @@ mod tests {
         assert_eq!(restore_in(&dir, 42).unwrap(), (1, 0));
         assert_eq!(fs::read_to_string(src.join("b")).unwrap(), "b");
         assert!(!dir.join("42.jsonl").exists());
+
+        // Стирание считает только то, что в карантине действительно лежало.
+        let mut s = Session { id: 43, dir: dir.clone(), log: None };
+        for (n, size) in [("x", 10), ("y", 20), ("never-moved", 40)] {
+            let e = Entry { orig: src.join(n), stored: root.join(n), size };
+            s.record(&root, &e).unwrap();
+            if n != "never-moved" {
+                fs::create_dir_all(&root).unwrap();
+                fs::write(&e.stored, n).unwrap();
+            }
+        }
+        drop(s);
+        assert_eq!(purge_in(&dir, 43).unwrap(), (2, 30));
+        assert!(purge_in(&dir, 43).is_err());
         fs::remove_dir_all(&base).unwrap();
     }
 }

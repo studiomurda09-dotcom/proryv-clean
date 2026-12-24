@@ -10,7 +10,7 @@
   <div class="titlebar" data-tauri-drag-region>
     <div class="tb-left" data-tauri-drag-region>
       <span class="brand" data-tauri-drag-region><img src="logo.png" alt="" data-tauri-drag-region>Proryv Clean</span>
-      <span class="ver" id="ver" data-tauri-drag-region>v0.5.0</span>
+      <span class="ver" id="ver" data-tauri-drag-region>v0.6.0</span>
     </div>
     <div class="tb-right">
       <button class="win-btn" id="btnMin" title="Свернуть"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -23,6 +23,7 @@
       <a data-page="clean" class="active"><svg class="i" viewBox="0 0 24 24"><path d="M3 21l7-7M14 4l6 6-7 7-6-6zM10 8l6 6"/></svg>Очистка</a>
       <a data-page="space"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="11" height="16" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1"/><rect x="17" y="14" width="4" height="6" rx="1"/></svg>Место</a>
       <a data-page="quarantine"><svg class="i" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>Карантин</a>
+      <a data-page="history"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3L3.5 8"/><path d="M3.5 3.5V8H8M12 7.5V12l3 2"/></svg>История</a>
       <a data-page="protect"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Защита</a>
       <a data-page="tweaks"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Твики</a>
       <a data-page="startup"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg>Автозагрузка</a>
@@ -46,6 +47,7 @@
           <div class="hero-side">
             <button class="btn primary" id="btnMain">Сканировать</button>
             <button class="btn ghost hidden" id="btnRescan">Пересканировать</button>
+            <button class="btn ghost hidden" id="btnStop">Остановить</button>
           </div>
           <div class="tip">
             <p id="tip"></p>
@@ -60,7 +62,7 @@
         <div class="drives" id="spDrives" data-raw></div>
         <div class="sp-empty" id="spEmpty">
           <h1>Место</h1>
-          <p class="sub">Посмотрите, что и сколько занимает. Здесь ничего не удаляется — только просмотр.</p>
+          <p class="sub">Посмотрите, что и сколько занимает. Лишние большие файлы и дубликаты можно отправить в Корзину — только те, что вы выберете сами.</p>
           <p class="sub">Выберите диск — проверка обычно занимает от нескольких секунд до пары минут.</p>
         </div>
         <div class="card sp-wait hidden" id="spWait">
@@ -85,13 +87,17 @@
               <select id="spKind"></select></div>
             <small id="spFilesSum"></small>
             <div class="table"><div class="tb" id="spFiles" data-raw></div></div>
+            <div class="apply-bar hidden" id="spBar-files"><div class="ab-text"><b></b><small></small></div>
+              <button class="btn link sm" data-unpick>Снять выбор</button><button class="btn danger sm" data-remove>В Корзину</button></div>
           </div>
           <div class="spv hidden" id="spv-dups">
             <div class="filters"><small class="grow">Сравниваем содержимое, а не имена. Системные папки, Program Files и AppData пропускаем — там копии нужны самим программам.</small>
               <select id="spDupMin"><option value="1048576">от 1 МБ</option><option value="10485760" selected>от 10 МБ</option><option value="104857600">от 100 МБ</option></select>
               <button class="btn primary sm" id="spDupGo">Найти дубликаты</button></div>
-            <small id="spDupSum"></small>
+            <div class="sp-top"><small id="spDupSum"></small><button class="btn ghost sm hidden" id="spDupPick">Выбрать лишние</button></div>
             <div class="table"><div class="tb" id="spDups" data-raw></div></div>
+            <div class="apply-bar hidden" id="spBar-dups"><div class="ab-text"><b></b><small></small></div>
+              <button class="btn link sm" data-unpick>Снять выбор</button><button class="btn danger sm" data-remove>В Корзину</button></div>
           </div>
         </div>
       </section>
@@ -102,6 +108,21 @@
         <p class="sub">Временные файлы сначала попадают сюда. Когда выйдет срок из настроек, они стираются сами, а до этого всё можно вернуть на место в один клик. Пока файлы в карантине, место на диске они занимают.</p>
         <button class="btn danger sm hidden" id="btnPurgeAll">Стереть всё и освободить место</button>
         <div class="list" id="qList"></div>
+      </section>
+
+      <!-- История -->
+      <section class="page" id="page-history">
+        <div class="hero">
+          <svg class="waves" viewBox="0 0 520 260" preserveAspectRatio="none"></svg>
+          <div class="hero-main">
+            <div class="eyebrow">ОСВОБОЖДЕНО ВСЕГО</div>
+            <div class="big"><span id="hiNum">0</span><span class="unit" id="hiUnit">ГБ</span></div>
+            <div class="bar-sub" id="hiSub"></div>
+          </div>
+        </div>
+        <h2>По очисткам</h2>
+        <div class="list" id="hiList"></div>
+        <p class="hint">Считаем только то, что действительно ушло с диска. Файлы в карантине и Корзине место ещё занимают, поэтому в общую сумму не входят. История хранится только на этом компьютере.</p>
       </section>
 
       <!-- Защита -->
@@ -198,6 +219,8 @@
             <select data-setting="quarantine_days" data-num><option value="3">3 дня</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select></div>
           <label class="row-item"><div class="ri-text"><div>Сканировать при запуске</div><small>Сразу показывать, сколько места можно освободить. Без подтверждения ничего не удаляется.</small></div>
             <span class="switch"><input type="checkbox" data-setting="scan_on_start"><i></i></span></label>
+          <div class="row-item"><div class="ri-text"><div>Напоминать об очистке</div><small>Если давно не чистили, при входе в Windows появится вопрос, открыть ли программу. Само ничего не удаляется, в фоне ничего не висит.</small></div>
+            <select id="remind"><option value="0">Не напоминать</option><option value="14">Раз в 2 недели</option><option value="30">Раз в месяц</option><option value="90">Раз в 3 месяца</option></select></div>
         </div>
 
         <h2>Язык и обновления</h2>
@@ -244,6 +267,7 @@
     <div class="modal-box">
       <h3 id="mTitle"></h3>
       <p id="mText"></p>
+      <div class="modal-list hidden" id="mList" data-raw></div>
       <div class="modal-actions">
         <button class="btn ghost" id="mCancel">Отмена</button>
         <button class="btn primary" id="mOk">Да</button>

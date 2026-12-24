@@ -1,6 +1,10 @@
-//! Вкладка «Место»: что сколько занимает. Только просмотр — здесь ничего не удаляется.
+//! Вкладка «Место»: что сколько занимает. Удалить можно только выбранные файлы и только в Корзину.
 //! По ссылкам не ходим, жёсткие ссылки считаем один раз, размер — реально занятый на диске.
 
+use crate::{
+    bin,
+    protect::{data_dir, Settings},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,10 +14,10 @@ use std::{
     io::Read,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
-        fs::OpenOptionsExt,
+        fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
         Arc, Condvar, Mutex,
@@ -33,6 +37,8 @@ const DENIED: u8 = 2;
 const LINK: u8 = 4;
 /// Файл лежит в облаке: читать его нельзя — начнётся скачивание.
 const CLOUD: u8 = 8;
+/// Уже в Корзине: дерево не пересобираем, просто больше не показываем.
+const GONE: u8 = 16;
 
 struct Node {
     name: Box<str>,
@@ -49,6 +55,8 @@ struct Node {
 
 pub struct Tree {
     nodes: Vec<Node>,
+    /// Последние найденные дубликаты: по ним проверяем, что копия останется.
+    dups: Mutex<Vec<Vec<u32>>>,
 }
 
 #[derive(Serialize)]
@@ -121,6 +129,8 @@ pub struct Filter {
 pub struct FileRow {
     item: Item,
     path: String,
+    /// Почему файл нельзя удалить: "protected" | "system" | "cloud", пусто — можно.
+    lock: &'static str,
 }
 
 #[derive(Serialize)]
@@ -155,6 +165,18 @@ pub struct Dups {
     groups: usize,
     skipped: usize,
     list: Vec<DupGroup>,
+}
+
+/// Чем кончилось удаление в Корзину.
+#[derive(Serialize)]
+pub struct Removed {
+    pub files: u64,
+    pub bytes: u64,
+    stopped: bool,
+    gone: Vec<u32>,
+    /// Что осталось на месте и почему.
+    failed: Vec<(String, String)>,
+    summary: Summary,
 }
 
 const MAX_CHILDREN: usize = 300;
@@ -364,7 +386,7 @@ fn scan(root: &Path, dedupe: bool, stop: &AtomicBool, progress: impl Fn(Progress
         nodes[p].size += z;
         nodes[p].files += f;
     }
-    Some(Tree { nodes })
+    Some(Tree { nodes, dups: Mutex::default() })
 }
 
 /* ---------------------------------------------------------------- просмотр */
@@ -408,12 +430,19 @@ impl Tree {
         }
     }
 
-    fn row(&self, id: u32) -> FileRow {
-        FileRow { item: self.item(id), path: self.path(id).unwrap_or_default().display().to_string() }
+    fn row(&self, id: u32, s: &Settings) -> FileRow {
+        let path = self.path(id).unwrap_or_default();
+        let lock = if self.nodes[id as usize].flags & CLOUD != 0 { "cloud" } else { lock(&path, s) };
+        FileRow { item: self.item(id), path: path.display().to_string(), lock }
+    }
+
+    /// Замки для уже показанных файлов: защиту могли поменять, а поиск дубликатов долгий.
+    pub fn locks(&self, ids: &[u32], s: &Settings) -> Vec<&'static str> {
+        ids.iter().map(|&i| if (i as usize) < self.nodes.len() { self.row(i, s).lock } else { "" }).collect()
     }
 
     fn sorted(&self, n: &Node) -> Vec<u32> {
-        let mut ids: Vec<u32> = self.children(n).collect();
+        let mut ids: Vec<u32> = self.children(n).filter(|&i| self.nodes[i as usize].flags & GONE == 0).collect();
         ids.sort_unstable_by_key(|&i| std::cmp::Reverse(self.nodes[i as usize].alloc));
         ids
     }
@@ -433,14 +462,14 @@ impl Tree {
         })
     }
 
-    pub fn files(&self, f: &Filter) -> FileList {
+    pub fn files(&self, f: &Filter, s: &Settings) -> FileList {
         let query = f.query.trim().to_lowercase();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let newest = if f.older_days == 0 { u64::MAX } else { now.saturating_sub(f.older_days as u64 * 86400) };
         let mut ids: Vec<u32> = (0..self.nodes.len() as u32)
             .filter(|&i| {
                 let n = &self.nodes[i as usize];
-                n.flags & (DIR | LINK) == 0
+                n.flags & (DIR | LINK | GONE) == 0
                     && n.alloc >= f.min_bytes.max(1)
                     && (n.mtime as u64) <= newest
                     && (f.kind.is_empty() || kind_of(&n.name) == f.kind)
@@ -450,12 +479,12 @@ impl Tree {
         let (total, bytes) = (ids.len(), ids.iter().map(|&i| self.nodes[i as usize].alloc).sum());
         ids.sort_unstable_by_key(|&i| std::cmp::Reverse(self.nodes[i as usize].alloc));
         ids.truncate(MAX_FILES);
-        FileList { total, bytes, rows: ids.into_iter().map(|i| self.row(i)).collect() }
+        FileList { total, bytes, rows: ids.into_iter().map(|i| self.row(i, s)).collect() }
     }
 
     fn summary(&self) -> Summary {
         let mut kinds: HashMap<&'static str, (u64, u64)> = HashMap::new();
-        for n in self.nodes.iter().filter(|n| n.flags & DIR == 0) {
+        for n in self.nodes.iter().filter(|n| n.flags & (DIR | GONE) == 0) {
             let k = kinds.entry(kind_of(&n.name)).or_default();
             k.0 += n.alloc;
             k.1 += 1;
@@ -468,6 +497,24 @@ impl Tree {
             files: self.nodes[0].files,
             denied: self.nodes.iter().filter(|n| n.flags & DENIED != 0).count() as u32,
             kinds,
+        }
+    }
+
+    /// Файл ушёл в Корзину: убираем его из размеров всех папок выше.
+    fn forget(&mut self, id: u32) {
+        let n = &mut self.nodes[id as usize];
+        let (a, z, mut p) = (n.alloc, n.size, n.parent as usize);
+        n.flags |= GONE;
+        (n.alloc, n.size) = (0, 0);
+        loop {
+            let n = &mut self.nodes[p];
+            n.alloc -= a;
+            n.size -= z;
+            n.files -= 1;
+            if p == 0 {
+                return;
+            }
+            p = n.parent as usize;
         }
     }
 
@@ -600,7 +647,7 @@ fn split(t: &Tree, groups: Vec<Vec<u32>>, limit: u64, stop: &AtomicBool, skipped
     found.into_inner().unwrap().into_values().filter(|v| v.len() > 1).collect()
 }
 
-fn dups(t: &Tree, min_bytes: u64, stop: &AtomicBool, progress: impl Fn(Progress) + Sync) -> Option<Dups> {
+fn dups(t: &Tree, min_bytes: u64, set: &Settings, stop: &AtomicBool, progress: impl Fn(Progress) + Sync) -> Option<Dups> {
     let mut skip = vec![false; t.nodes.len()];
     let mut by_size: HashMap<u64, Vec<u32>> = HashMap::new();
     for (i, n) in t.nodes.iter().enumerate().skip(1) {
@@ -623,12 +670,178 @@ fn dups(t: &Tree, min_bytes: u64, stop: &AtomicBool, progress: impl Fn(Progress)
     let waste = |g: &Vec<u32>| size(g) * (g.len() as u64 - 1);
     let mut groups = groups;
     groups.sort_by_key(|g| std::cmp::Reverse(waste(g)));
-    Some(Dups {
+    let found = Dups {
         wasted: groups.iter().map(waste).sum(),
         groups: groups.len(),
         skipped: skipped.into_inner(),
-        list: groups.iter().take(MAX_GROUPS).map(|g| DupGroup { bytes: size(g), files: g.iter().map(|&i| t.row(i)).collect() }).collect(),
+        list: groups.iter().take(MAX_GROUPS).map(|g| DupGroup { bytes: size(g), files: g.iter().map(|&i| t.row(i, set)).collect() }).collect(),
+    };
+    *t.dups.lock().unwrap() = groups;
+    Some(found)
+}
+
+/* ---------------------------------------------------------------- удаление в Корзину */
+
+/// Папки в корне любого диска, из которых ничего удалять нельзя. Всё, что начинается с `$`, — тоже.
+const SYSTEM_TOP: &[&str] = &[
+    "windows", "windows.old", "program files", "program files (x86)", "program files (arm)", "programdata", "system volume information",
+    "recovery", "boot", "efi", "config.msi", "msocache", "perflogs", "documents and settings", "windowsapps", "wpsystem", "wudownloadcache",
+    ".proryv-quarantine",
+];
+
+/// Почему файл нельзя удалить: "protected" | "system", пусто — можно.
+fn lock(path: &Path, s: &Settings) -> &'static str {
+    if is_system(path) {
+        "system"
+    } else if s.is_protected(path) {
+        "protected"
+    } else {
+        ""
+    }
+}
+
+fn is_system(path: &Path) -> bool {
+    let names: Vec<String> = path
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(n) => Some(n.to_string_lossy().to_lowercase()),
+            _ => None,
+        })
+        .collect();
+    let bad = match &names[..] {
+        [] => true,
+        // Файлы в корне диска: подкачка, гибернация, загрузчик.
+        [file] => file.ends_with(".sys") || file.starts_with("dumpstack.log") || ["bootmgr", "bootnxt", "bootsect.bak", "bootstat.dat"].contains(&file.as_str()),
+        [top, ..] => top.starts_with('$') || SYSTEM_TOP.contains(&top.as_str()),
+    };
+    // Windows и программы бывают и не на своих обычных местах.
+    let own = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"].into_iter().filter_map(std::env::var_os).map(PathBuf::from);
+    let low = path.to_string_lossy().to_lowercase();
+    bad || own.chain([data_dir()]).any(|d| low.starts_with(&format!("{}\\", d.to_string_lossy().to_lowercase())))
+}
+
+/// Настоящий путь файла: без junction и subst, без приставки `\\?\`.
+fn real(path: &Path) -> std::io::Result<PathBuf> {
+    let p = fs::canonicalize(path)?;
+    let s = p.to_string_lossy();
+    Ok(match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => p,
     })
+}
+
+impl Tree {
+    /// Файл тот же, что при сканировании, и удалять его можно. Возвращает настоящий путь.
+    fn check(&self, id: u32, s: &Settings) -> Result<PathBuf, String> {
+        let n = self.get(id)?;
+        let path = self.path(id).unwrap_or_default();
+        if n.flags & (DIR | LINK | GONE) != 0 {
+            return Err("Файла уже нет".into());
+        }
+        let m = fs::symlink_metadata(long_path(&path)).map_err(|_| "Файла уже нет")?;
+        let attr = m.file_attributes();
+        if n.flags & CLOUD != 0 || attr & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN) != 0 {
+            return Err("Файл в облаке: удалился бы и оттуда".into());
+        }
+        if !m.is_file() || m.file_size() != n.size || unix(m.last_write_time() as i64) != n.mtime {
+            return Err("Изменился после проверки — просканируйте диск заново".into());
+        }
+        // Имя с точкой или пробелом на конце оболочка Windows поймёт как имя другого файла.
+        if n.name.ends_with(['.', ' ']) {
+            return Err("Необычное имя файла — удалите его сами".into());
+        }
+        // Папку выше могли подменить ссылкой: проверяем и настоящее место файла.
+        let real = real(&path).map_err(|_| "Занят другой программой или нет прав")?;
+        for p in [&path, &real] {
+            match lock(p, s) {
+                "protected" => return Err("Защищён настройками на вкладке «Защита»".into()),
+                "system" => return Err("Системный файл".into()),
+                _ => {}
+            }
+        }
+        if attr & FILE_ATTRIBUTE_SYSTEM != 0 {
+            return Err("Системный файл".into());
+        }
+        Ok(real)
+    }
+
+    /// Останется ли хотя бы одна нетронутая копия, если удалить `ids`.
+    fn has_keeper(&self, group: &[u32], ids: &HashSet<u32>) -> bool {
+        group.iter().any(|&i| {
+            let n = &self.nodes[i as usize];
+            !ids.contains(&i)
+                && n.flags & GONE == 0
+                && fs::symlink_metadata(long_path(&self.path(i).unwrap_or_default()))
+                    .is_ok_and(|m| m.is_file() && m.file_size() == n.size && unix(m.last_write_time() as i64) == n.mtime)
+        })
+    }
+}
+
+/// Куда удаляем. В тестах — папка вместо настоящей Корзины.
+trait Bin {
+    fn room(&self, root: &str) -> Result<u64, String>;
+    fn send(&self, path: &Path) -> Result<(), String>;
+}
+
+struct WindowsBin;
+impl Bin for WindowsBin {
+    fn room(&self, root: &str) -> Result<u64, String> {
+        bin::room(root)
+    }
+    fn send(&self, path: &Path) -> Result<(), String> {
+        bin::send(path)
+    }
+}
+
+/// Удаляет по одному файлу. `copies` — выбраны дубликаты: у каждой группы должна остаться копия.
+fn remove(t: &Tree, ids: &[u32], copies: bool, s: &Settings, to: &impl Bin, stop: &AtomicBool, progress: impl Fn(Progress)) -> Result<Removed, String> {
+    let set: HashSet<u32> = ids.iter().copied().collect();
+    if set.iter().any(|&i| i as usize >= t.nodes.len()) {
+        return Err("Нет такой папки — просканируйте диск заново".into());
+    }
+    let groups = t.dups.lock().unwrap().clone();
+    let group = |id: u32| groups.iter().find(|g| g.contains(&id));
+    if copies {
+        for &id in &set {
+            let g = group(id).ok_or("Список дубликатов устарел — найдите их заново")?;
+            if g.iter().all(|i| set.contains(i) || t.nodes[*i as usize].flags & GONE != 0) {
+                return Err("Хотя бы одна копия должна остаться".into());
+            }
+        }
+    }
+    let total = set.iter().map(|&i| t.nodes[i as usize].size).sum();
+    let mut out = Removed { files: 0, bytes: 0, stopped: false, gone: Vec::new(), failed: Vec::new(), summary: t.summary() };
+    let mut seen = HashSet::new();
+    let mut done = 0;
+    for &id in ids.iter().filter(|&&i| seen.insert(i)) {
+        if stop.load(Relaxed) {
+            out.stopped = true;
+            break;
+        }
+        let (n, path) = (&t.nodes[id as usize], t.path(id).unwrap_or_default());
+        progress(Progress { files: out.files, bytes: done, total, current: path.display().to_string() });
+        done += n.size;
+        let res = t.check(id, s).and_then(|real| {
+            // Копию проверяем прямо перед удалением: её могли убрать, пока окно было открыто.
+            if copies && !group(id).is_some_and(|g| t.has_keeper(g, &set)) {
+                return Err("Другой копии уже нет — этот файл оставлен".into());
+            }
+            let root = real.to_string_lossy().chars().take(3).collect::<String>();
+            if to.room(&root)? < n.size {
+                return Err(bin::NO_ROOM.into());
+            }
+            to.send(&real)
+        });
+        match res {
+            Ok(()) => {
+                out.files += 1;
+                out.bytes += n.alloc;
+                out.gone.push(id);
+            }
+            Err(e) => out.failed.push((path.display().to_string(), e)),
+        }
+    }
+    Ok(out)
 }
 
 /* ---------------------------------------------------------------- состояние */
@@ -677,7 +890,27 @@ pub fn scan_drive(root: &str, progress: impl Fn(Progress) + Send + Sync) -> Resu
 pub fn find_dups(min_bytes: u64, progress: impl Fn(Progress) + Send + Sync) -> Result<Dups, String> {
     let t = tree()?;
     let _busy = Busy::take()?;
-    dups(&t, min_bytes, &STOP, progress).ok_or_else(|| STOPPED.into())
+    dups(&t, min_bytes, &Settings::load(), &STOP, progress).ok_or_else(|| STOPPED.into())
+}
+
+pub fn remove_files(ids: &[u32], copies: bool, progress: impl Fn(Progress)) -> Result<Removed, String> {
+    let _busy = Busy::take()?;
+    let t = tree()?;
+    let mut out = remove(&t, ids, copies, &Settings::load(), &WindowsBin, &STOP, progress)?;
+    drop(t);
+    let mut cur = TREE.lock().unwrap();
+    if let Some(arc) = cur.as_mut() {
+        // Новых читателей не будет, пока держим замок; уже начатые запросы короткие — дожидаемся их.
+        let t = loop {
+            match Arc::get_mut(arc) {
+                Some(t) => break t,
+                None => thread::sleep(Duration::from_millis(2)),
+            }
+        };
+        out.gone.iter().for_each(|&i| t.forget(i));
+        out.summary = t.summary();
+    }
+    Ok(out)
 }
 
 /// Метка и файловая система.
@@ -745,9 +978,9 @@ mod tests {
         assert_eq!(t.nodes[find(&t, "loop") as usize].count, 0);
         assert_eq!(t.path(find(&t, "small.txt")).unwrap(), d.join("папка").join("small.txt"));
         assert_eq!(t.dir(find(&t, "папка")).unwrap().crumbs.len(), 2);
-        assert_eq!(t.files(&Filter { kind: "video".into(), ..Default::default() }).total, 1);
-        assert_eq!(t.files(&Filter { query: "SMALL".into(), ..Default::default() }).total, 1);
-        assert_eq!(t.files(&Filter { older_days: 1, ..Default::default() }).total, 0);
+        assert_eq!(t.files(&Filter { kind: "video".into(), ..Default::default() }, &Settings::default()).total, 1);
+        assert_eq!(t.files(&Filter { query: "SMALL".into(), ..Default::default() }, &Settings::default()).total, 1);
+        assert_eq!(t.files(&Filter { older_days: 1, ..Default::default() }, &Settings::default()).total, 0);
         assert!(t.dir(9999).is_err());
         fs::remove_dir(&j).unwrap();
         fs::remove_dir_all(&d).unwrap();
@@ -782,11 +1015,170 @@ mod tests {
         data[199_999] = 8; // то же начало и размер, другой конец
         fs::write(d.join("other.bin"), &data).unwrap();
 
-        let r = dups(&run(&d), 1000, &AtomicBool::new(false), |_| ()).unwrap();
+        let r = dups(&run(&d), 1000, &Settings::default(), &AtomicBool::new(false), |_| ()).unwrap();
         assert_eq!((r.groups, r.wasted, r.skipped), (1, 200_000, 0));
         assert_eq!(r.list[0].files.len(), 2);
         assert!(r.list[0].files.iter().all(|f| f.path.ends_with("one.bin") || f.path.ends_with("two.bin") || f.path.ends_with("link.bin")));
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// «Корзина» для тестов: папка с ограниченным местом.
+    struct TestBin {
+        dir: PathBuf,
+        room: Mutex<u64>,
+    }
+    impl TestBin {
+        fn new(d: &Path, room: u64) -> Self {
+            fs::create_dir_all(d.join("bin")).unwrap();
+            TestBin { dir: d.join("bin"), room: Mutex::new(room) }
+        }
+        fn count(&self) -> usize {
+            fs::read_dir(&self.dir).unwrap().count()
+        }
+    }
+    impl Bin for TestBin {
+        fn room(&self, _: &str) -> Result<u64, String> {
+            Ok(*self.room.lock().unwrap())
+        }
+        fn send(&self, path: &Path) -> Result<(), String> {
+            *self.room.lock().unwrap() -= fs::metadata(path).unwrap().len();
+            fs::rename(path, self.dir.join(format!("{}-{}", self.count(), path.file_name().unwrap().to_string_lossy()))).map_err(|e| e.to_string())
+        }
+    }
+
+    fn del(t: &Tree, ids: &[u32], copies: bool, s: &Settings, to: &TestBin) -> Result<Removed, String> {
+        remove(t, ids, copies, s, to, &AtomicBool::new(false), |_| ())
+    }
+
+    #[test]
+    fn protected_changed_and_too_big_files_stay() {
+        let d = temp("remove");
+        fs::create_dir_all(d.join("Проекты")).unwrap();
+        for (n, size) in [("a.iso", 9000), ("b.iso", 5000), ("big.iso", 50_000), ("scene.blend1", 9000), ("Проекты/c.iso", 9000), ("changed.iso", 9000), ("dot.iso", 9000)] {
+            fs::write(d.join(n), vec![1u8; size]).unwrap();
+        }
+        let mut t = run(&d);
+        let to = TestBin::new(&d, 20_000);
+        let s = Settings { folders: vec![d.join("Проекты").display().to_string()], ..Default::default() };
+        fs::write(d.join("changed.iso"), b"new").unwrap();
+        fs::remove_file(d.join("dot.iso")).unwrap();
+
+        let list = t.files(&Filter::default(), &s);
+        let lock_of = |n: &str| list.rows.iter().find(|r| r.item.name == n).unwrap().lock;
+        assert_eq!((lock_of("a.iso"), lock_of("scene.blend1"), lock_of("c.iso")), ("", "protected", "protected"));
+
+        let ids: Vec<u32> = ["a.iso", "big.iso", "b.iso", "scene.blend1", "c.iso", "changed.iso", "dot.iso", "a.iso"].iter().map(|n| find(&t, n)).collect();
+        let r = del(&t, &ids, false, &s, &to).unwrap();
+        assert_eq!((r.files, r.failed.len(), r.stopped, to.count()), (2, 5, false, 2), "{:?}", r.failed);
+        assert!(r.failed.iter().any(|(p, e)| p.ends_with("big.iso") && e == bin::NO_ROOM));
+        for n in ["big.iso", "scene.blend1", "Проекты/c.iso", "changed.iso"] {
+            assert!(d.join(n).exists(), "{n}");
+        }
+        // Папку не удалить, даже если прислать её номер; номера не из дерева — ошибка.
+        assert_eq!(del(&t, &[find(&t, "Проекты"), 0], false, &s, &to).unwrap().files, 0);
+        assert!(del(&t, &[9999], false, &s, &to).is_err());
+
+        // Дерево забывает удалённое, размеры папок сходятся.
+        let before = t.nodes[0].alloc;
+        r.gone.iter().for_each(|&i| t.forget(i));
+        assert_eq!((t.nodes[0].files, before - t.nodes[0].alloc), (5, r.bytes));
+        assert_eq!(t.summary().kinds.iter().map(|k| k.files).sum::<u64>(), 5);
+        assert!(t.dir(0).unwrap().items.iter().all(|i| i.name != "a.iso"));
+        assert_eq!(t.files(&Filter { query: "a.iso".into(), ..Default::default() }, &s).total, 0);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn stop_before_next_file() {
+        let d = temp("remove-stop");
+        for n in ["1.iso", "2.iso", "3.iso"] {
+            fs::write(d.join(n), vec![1u8; 9000]).unwrap();
+        }
+        let t = run(&d);
+        let to = TestBin::new(&d, u64::MAX);
+        let stop = AtomicBool::new(false);
+        let ids: Vec<u32> = ["1.iso", "2.iso", "3.iso"].iter().map(|n| find(&t, n)).collect();
+        // Просим остановиться, когда второй файл уже начат: он уходит целиком, третий не тронут.
+        let r = remove(&t, &ids, false, &Settings::default(), &to, &stop, |p| stop.store(p.files == 1, Relaxed)).unwrap();
+        assert_eq!((r.files, r.stopped, to.count()), (2, true, 2));
+        assert!(d.join("3.iso").exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn one_copy_always_stays() {
+        let d = temp("remove-dups");
+        for n in ["1.iso", "2.iso", "3.iso"] {
+            fs::write(d.join(n), vec![7u8; 200_000]).unwrap();
+        }
+        fs::write(d.join("other.iso"), vec![8u8; 200_000]).unwrap();
+        let s = Settings::default();
+        let mut t = run(&d);
+        let to = TestBin::new(&d, u64::MAX);
+        let id: Vec<u32> = ["1.iso", "2.iso", "3.iso", "other.iso"].iter().map(|n| find(&t, n)).collect();
+        // Дубликаты ещё не искали или файл не из группы.
+        assert!(del(&t, &id[..1], true, &s, &to).is_err());
+        assert_eq!(dups(&t, 1000, &s, &AtomicBool::new(false), |_| ()).unwrap().groups, 1);
+        assert!(del(&t, &id[3..], true, &s, &to).is_err());
+        // Все копии сразу — отказ целиком.
+        assert!(del(&t, &id[..3], true, &s, &to).is_err());
+        assert_eq!(to.count(), 0);
+
+        let r = del(&t, &id[..1], true, &s, &to).unwrap();
+        assert_eq!(r.files, 1);
+        r.gone.iter().for_each(|&i| t.forget(i));
+        // Осталось две; вторую «удалили» мимо программы — последнюю не отдаём.
+        fs::rename(d.join("2.iso"), d.join("moved")).unwrap();
+        let r = del(&t, &id[2..3], true, &s, &to).unwrap();
+        assert_eq!((r.files, r.failed.len()), (0, 1));
+        assert!(d.join("3.iso").exists());
+        // Удалённая раньше копия не считается оставшейся.
+        assert!(del(&t, &id[1..3], true, &s, &to).is_err());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn folder_swapped_for_a_link_does_not_lead_to_protected_files() {
+        let d = temp("remove-link");
+        fs::create_dir_all(d.join("work")).unwrap();
+        fs::create_dir_all(d.join("free")).unwrap();
+        for n in ["work/a.iso", "free/a.iso"] {
+            fs::write(d.join(n), vec![1u8; 9000]).unwrap();
+        }
+        // Одинаковое время, чтобы подмену нельзя было заметить по дате.
+        let time = fs::metadata(d.join("work/a.iso")).unwrap().modified().unwrap();
+        fs::File::options().write(true).open(d.join("free/a.iso")).unwrap().set_modified(time).unwrap();
+        let t = run(&d);
+        let id = t.nodes[find(&t, "free") as usize].first;
+        fs::rename(d.join("free"), d.join("free-old")).unwrap();
+        assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(d.join("free")).arg(d.join("work")).output().unwrap().status.success());
+        let s = Settings { folders: vec![real(&d.join("work")).unwrap().display().to_string()], ..Default::default() };
+        let r = del(&t, &[id], false, &s, &TestBin::new(&d, u64::MAX)).unwrap();
+        assert_eq!(r.files, 0);
+        assert!(d.join("work/a.iso").exists());
+        fs::remove_dir(d.join("free")).unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn system_places() {
+        for (p, sys) in [
+            (r"C:\Windows\Temp\a.log", true),
+            (r"d:\windows\x.iso", true),
+            (r"C:\Program Files (x86)\Steam\a.pak", true),
+            (r"C:\pagefile.sys", true),
+            (r"D:\$RECYCLE.BIN\S-1\$R1.iso", true),
+            (r"D:\.proryv-quarantine\1\a.iso", true),
+            (r"D:\", true),
+            (r"D:\movie.iso", false),
+            (r"D:\Games\Windows\a.pak", false),
+            (r"C:\Users\me\Downloads\a.iso", false),
+        ] {
+            assert_eq!(is_system(Path::new(p)), sys, "{p}");
+        }
+        assert!(is_system(&data_dir().join("quarantine").join("a.iso")));
+        let windir = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        assert_eq!(lock(&windir.join("a.blend"), &Settings::default()), "system");
     }
 
     #[test]
@@ -818,7 +1210,7 @@ mod tests {
         let t1 = Instant::now();
         println!("карта: {} плиток, {:?}", t.map(0, 800.0, 250.0).unwrap().len(), t1.elapsed());
         let t2 = Instant::now();
-        println!("файлы от 100 МБ: {}, {:?}", t.files(&Filter { min_bytes: 100 << 20, ..Default::default() }).total, t2.elapsed());
+        println!("файлы от 100 МБ: {}, {:?}", t.files(&Filter { min_bytes: 100 << 20, ..Default::default() }, &Settings::default()).total, t2.elapsed());
         assert!(s.bytes <= d.total);
     }
 }

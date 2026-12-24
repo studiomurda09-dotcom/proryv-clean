@@ -1,16 +1,18 @@
+mod bin;
 mod categories;
 mod engine;
+mod history;
 mod protect;
 mod quarantine;
+mod remind;
 mod space;
 mod startup;
 mod tweaks;
 mod updater;
 
-use engine::{CleanReport, Progress, ScanResult};
+use engine::{CleanReport, ScanResult};
 use protect::Settings;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[tauri::command]
 fn get_categories() -> Vec<categories::CatInfo> {
@@ -19,62 +21,52 @@ fn get_categories() -> Vec<categories::CatInfo> {
 
 #[tauri::command]
 async fn scan(app: AppHandle) -> Result<Vec<ScanResult>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let settings = Settings::load();
-        let cats = categories::all();
-        let total = cats.len();
-        let done = AtomicUsize::new(0);
-        // Категории сканируются параллельно.
-        std::thread::scope(|s| {
-            let handles: Vec<_> = cats
-                .iter()
-                .map(|c| {
-                    let (app, settings, done) = (&app, &settings, &done);
-                    s.spawn(move || {
-                        let r = engine::scan_category(c, settings);
-                        let n = done.fetch_add(1, Ordering::SeqCst) + 1;
-                        let _ = app.emit("scan-progress", Progress { id: c.id.into(), done: n, total });
-                        r
-                    })
-                })
-                .collect();
-            handles.into_iter().filter_map(|h| h.join().ok()).collect()
-        })
+        let (res, stopped) = engine::run(
+            &categories::all(),
+            |p| drop(app.emit("scan-progress", p)),
+            |c, job| engine::scan_category(c, &settings, job),
+        )?;
+        // Половина чисел хуже, чем ничего: по ним нельзя решать, что чистить.
+        if stopped { Err(engine::STOPPED.into()) } else { Ok(res) }
     })
-    .await
-    .map_err(|e| e.to_string())
+    .await?
 }
 
 #[tauri::command]
 async fn clean(app: AppHandle, ids: Vec<String>) -> Result<CleanReport, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let settings = Settings::load();
         let cats: Vec<_> = categories::all().into_iter().filter(|c| ids.iter().any(|i| i == c.id)).collect();
         let session = settings.quarantine.then(|| std::sync::Mutex::new(quarantine::Session::new()));
-        let total = cats.len();
-        let done = AtomicUsize::new(0);
-        // Категории чистятся параллельно, как и сканируются.
-        let parts: Vec<CleanReport> = std::thread::scope(|s| {
-            let hs: Vec<_> = cats
-                .iter()
-                .map(|c| {
-                    let (app, settings, session, done) = (&app, &settings, session.as_ref(), &done);
-                    s.spawn(move || {
-                        let r = engine::clean_category(c, settings, session);
-                        let n = done.fetch_add(1, Ordering::SeqCst) + 1;
-                        let _ = app.emit("clean-progress", Progress { id: c.id.into(), done: n, total });
-                        r
-                    })
-                })
-                .collect();
-            hs.into_iter().filter_map(|h| h.join().ok()).collect()
-        });
-        let mut rep = CleanReport::default();
+        let (parts, stopped) = engine::run(
+            &cats,
+            |p| drop(app.emit("clean-progress", p)),
+            |c, job| engine::clean_category(c, &settings, session.as_ref(), job),
+        )?;
+        let mut rep = CleanReport { stopped, ..Default::default() };
         parts.into_iter().for_each(|p| rep.merge(p));
+        history::add("clean", rep.freed, rep.quarantined, rep.files);
         Ok(rep)
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
+}
+
+/// Останавливает сканирование или очистку — на границе файла.
+#[tauri::command]
+fn cancel() {
+    engine::cancel();
+}
+
+#[tauri::command]
+async fn get_history() -> Result<history::History, String> {
+    blocking(history::load).await
+}
+
+#[tauri::command]
+fn remind_set(days: u64) -> Result<(), String> {
+    remind::set(days)
 }
 
 #[tauri::command]
@@ -172,7 +164,7 @@ async fn space_dir(id: u32) -> Result<space::DirView, String> {
 
 #[tauri::command]
 async fn space_files(filter: space::Filter) -> Result<space::FileList, String> {
-    blocking(move || Ok(space::tree()?.files(&filter))).await?
+    blocking(move || Ok(space::tree()?.files(&filter, &Settings::load()))).await?
 }
 
 #[tauri::command]
@@ -183,6 +175,22 @@ async fn space_map(id: u32, w: f32, h: f32) -> Result<Vec<space::Tile>, String> 
 #[tauri::command]
 async fn space_dups(app: AppHandle, min_bytes: u64) -> Result<space::Dups, String> {
     blocking(move || space::find_dups(min_bytes, |p| drop(app.emit("space-progress", p)))).await?
+}
+
+#[tauri::command]
+async fn space_locks(ids: Vec<u32>) -> Result<Vec<&'static str>, String> {
+    blocking(move || Ok(space::tree()?.locks(&ids, &Settings::load()))).await?
+}
+
+/// Выбранные файлы — в Корзину. Что нельзя или не помещается, остаётся на месте с причиной.
+#[tauri::command]
+async fn space_remove(app: AppHandle, ids: Vec<u32>, copies: bool) -> Result<space::Removed, String> {
+    blocking(move || {
+        let r = space::remove_files(&ids, copies, |p| drop(app.emit("space-progress", p)))?;
+        history::add("bin", 0, r.bytes, r.files);
+        Ok(r)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -241,11 +249,19 @@ fn open_link(kind: String) -> Result<(), String> {
 }
 
 pub fn run() {
-    std::thread::spawn(updater::cleanup);
-    std::thread::spawn(|| quarantine::purge_older_than_days(Settings::load().quarantine_days.max(1)));
     tauri::Builder::default()
+        // Второй запуск просто показывает уже открытое окно. Плагин срабатывает до setup,
+        // поэтому вторая копия не успевает тронуть ни карантин, ни скачанное обновление.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .setup(|app| {
-            use tauri::Manager;
+            std::thread::spawn(updater::cleanup);
+            std::thread::spawn(|| quarantine::purge_older_than_days(Settings::load().quarantine_days.max(1)));
             if let Some(w) = app.get_webview_window("main") {
                 apply_backdrop(&w, &Settings::load().backdrop);
             }
@@ -255,6 +271,9 @@ pub fn run() {
             get_categories,
             scan,
             clean,
+            cancel,
+            get_history,
+            remind_set,
             get_settings,
             save_settings,
             default_extensions,
@@ -277,6 +296,8 @@ pub fn run() {
             space_files,
             space_map,
             space_dups,
+            space_locks,
+            space_remove,
             space_reveal,
             update_check,
             update_install,

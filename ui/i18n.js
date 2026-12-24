@@ -38,6 +38,15 @@ const EN = {
   "Кеши пакетных менеджеров": "Package manager caches",
   "npm, pnpm, pip, Yarn, Bun, NuGet, Go, Gradle, Cargo. Пакеты скачаются заново при следующей сборке.": "npm, pnpm, pip, Yarn, Bun, NuGet, Go, Gradle, Cargo. Packages are downloaded again on the next build.",
 
+  "Проверка не закончена — ничего не удалено.": "The scan was not finished — nothing was deleted.", "ОСТАНОВЛЕНО · ОСВОБОЖДЕНО": "STOPPED · FREED",
+  "Старые установщики Proryv Launcher": "Old Proryv Launcher installers",
+  "Установщики утилит Proryv, которые лаунчер уже скачал и запустил. Сами программы не трогаются, а свежие и открытые файлы пропускаем.": "Installers of Proryv tools the launcher has already downloaded and run. The programs themselves are untouched; recent and open files are skipped.",
+
+  // История
+  "История": "History", "ОСВОБОЖДЕНО ВСЕГО": "FREED IN TOTAL", "По очисткам": "By cleanup", "Карантин стёрт": "Quarantine erased", "Файлы с вкладки «Место» — в Корзину": "Files from the Space tab — to Recycle Bin",
+  "Здесь появятся ваши очистки": "Your cleanups will appear here",
+  "Считаем только то, что действительно ушло с диска. Файлы в карантине и Корзине место ещё занимают, поэтому в общую сумму не входят. История хранится только на этом компьютере.": "Only what really left the disk is counted. Files in quarantine and the Recycle Bin still take up space, so they are not in the total. History is stored only on this computer.",
+
   // Карантин
   "Временные файлы сначала попадают сюда. Когда выйдет срок из настроек, они стираются сами, а до этого всё можно вернуть на место в один клик. Пока файлы в карантине, место на диске они занимают.": "Temporary files land here first. They are erased when the term set in Settings runs out; until then you can put everything back in one click. While in quarantine they still take up disk space.",
   "Скачанные обновления Windows": "Downloaded Windows updates",
@@ -111,7 +120,19 @@ const EN = {
   "Полное меню по правой кнопке без «Показать дополнительные параметры». Только Windows 11, после перезапуска проводника.": "The full right-click menu without “Show more options”. Windows 11 only, after restarting Explorer.",
 
   // Место
-  "Посмотрите, что и сколько занимает. Здесь ничего не удаляется — только просмотр.": "See what takes up space. Nothing is deleted here — it's view only.",
+  "Посмотрите, что и сколько занимает. Лишние большие файлы и дубликаты можно отправить в Корзину — только те, что вы выберете сами.": "See what takes up space. Large files and duplicates you don't need can go to the Recycle Bin — only the ones you pick yourself.",
+  "Снять выбор": "Clear selection", "В Корзину": "To Recycle Bin", "Выбрать лишние": "Select extra copies", "Понятно": "Got it",
+  "Файлы уйдут в Корзину Windows, оттуда их можно вернуть.": "Files go to the Windows Recycle Bin, you can restore them from there.",
+  "Хотя бы одна копия должна остаться": "At least one copy must stay", "Эти файлы не удалены:": "These files were not deleted:",
+  "защищён": "protected", "системный": "system", "в облаке": "in the cloud",
+  "Файл защищён настройками на вкладке «Защита»": "The file is protected by the settings on the Protection tab", "Защищён настройками на вкладке «Защита»": "Protected by the settings on the Protection tab",
+  "Системные файлы и папки программ не удаляем": "System files and program folders are never deleted", "Системный файл": "System file",
+  "Файл в облаке: удалился бы и оттуда": "Cloud file: it would be deleted from the cloud too", "Файла уже нет": "The file is gone",
+  "Изменился после проверки — просканируйте диск заново": "Changed since the scan — scan the drive again", "Необычное имя файла — удалите его сами": "Unusual file name — delete it yourself",
+  "Занят другой программой или нет прав": "In use by another program or no access", "Другой копии уже нет — этот файл оставлен": "The other copy is gone — this file was kept",
+  "Список дубликатов устарел — найдите их заново": "The duplicate list is outdated — search again",
+  "На этом диске нет Корзины": "This drive has no Recycle Bin", "Не помещается в Корзину: очистите её или увеличьте размер в её свойствах": "Doesn't fit in the Recycle Bin: empty it or make it larger in its properties",
+  "Windows удалила файл мимо Корзины": "Windows deleted the file bypassing the Recycle Bin",
   "Выберите диск — проверка обычно занимает от нескольких секунд до пары минут.": "Pick a drive — a scan usually takes from a few seconds to a couple of minutes.",
   "Обзор": "Overview", "Большие файлы": "Large files", "Дубликаты": "Duplicates", "Остановить": "Stop", "Остановлено": "Stopped",
   "Имя": "Name", "Доля": "Share", "Размер": "Size", "Файлов": "Files", "Изменён": "Modified", "По типам": "By type",
@@ -138,6 +159,8 @@ const EN = {
   "Срок карантина": "Quarantine term", "Через сколько дней файлы из карантина стираются окончательно.": "After how many days quarantined files are erased for good.",
   "3 дня": "3 days", "7 дней": "7 days", "14 дней": "14 days", "30 дней": "30 days",
   "Сканировать при запуске": "Scan on startup", "Сразу показывать, сколько места можно освободить. Без подтверждения ничего не удаляется.": "Show right away how much can be freed. Nothing is deleted without confirmation.",
+  "Напоминать об очистке": "Cleaning reminder", "Если давно не чистили, при входе в Windows появится вопрос, открыть ли программу. Само ничего не удаляется, в фоне ничего не висит.": "If you haven't cleaned for a while, a question whether to open the app appears when you sign in to Windows. Nothing is deleted on its own and nothing runs in the background.",
+  "Не напоминать": "Don't remind", "Раз в 2 недели": "Every 2 weeks", "Раз в месяц": "Every month", "Раз в 3 месяца": "Every 3 months", "Напоминание работает только в установленной программе": "The reminder works only in the installed app",
   "Язык": "Language", "Как в Windows": "Same as Windows", "Язык и обновления": "Language & updates",
   "Проверять обновления при запуске": "Check for updates on startup", "Программа спросит у GitHub номер последней версии. Больше ничего не отправляется.": "The app asks GitHub for the latest version number. Nothing else is sent.",
   "Спросить": "Ask", "Данные": "Data", "Сбросить настройки": "Reset settings", "Тема, цвет, защита и параметры очистки вернутся к стандартным.": "Theme, color, protection and cleaning options return to defaults.",

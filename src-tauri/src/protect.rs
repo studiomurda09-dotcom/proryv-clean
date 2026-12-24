@@ -41,6 +41,8 @@ pub struct Settings {
     pub quarantine: bool,
     pub quarantine_days: u64,
     pub scan_on_start: bool,
+    /// Напоминать об очистке раз в столько дней; 0 — не напоминать.
+    pub remind_days: u64,
     /// "ask" | "on" | "off": без согласия программа в интернет не ходит.
     pub check_updates: String,
     /// "system" | "ru" | "en"
@@ -63,6 +65,7 @@ impl Default for Settings {
             quarantine: true,
             quarantine_days: 7,
             scan_on_start: false,
+            remind_days: 0,
             check_updates: "ask".into(),
             language: "system".into(),
             theme: "dark".into(),
